@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 
-const SCHEMA_VERSION = 9
+const SCHEMA_VERSION = 10
 const ASCII_WHITESPACE = 'char(32, 9, 10, 13, 12, 11)'
 const MIGRATIONS: Readonly<Record<number, string | readonly string[]>> = {
   1: 'CREATE TABLE projects (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL)',
@@ -78,6 +78,80 @@ const MIGRATIONS: Readonly<Record<number, string | readonly string[]>> = {
     `CREATE TABLE budget_caps (project_id TEXT NOT NULL REFERENCES projects(id), level TEXT NOT NULL CHECK (level IN ('project','phase','task')), key TEXT NOT NULL, cap_units INTEGER NOT NULL CHECK (cap_units >= 1), updated_at TEXT NOT NULL, PRIMARY KEY (project_id, level, key))`,
     `ALTER TABLE tasks ADD COLUMN provider TEXT NOT NULL DEFAULT 'default'`,
     `CREATE INDEX quota_reservations_window ON quota_reservations(project_id, provider, reserved_at_ms)`,
+  ],
+  10: [
+    `CREATE TABLE brain_calls (
+      call_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      idempotency_key TEXT NOT NULL,
+      call_type TEXT NOT NULL CHECK (call_type IN ('plan','answer','unblock','triage','arbitrate','change-impact','milestone-review')),
+      trigger_kind TEXT NOT NULL,
+      trigger_version INTEGER NOT NULL CHECK (trigger_version >= 1),
+      task_id TEXT REFERENCES tasks(id),
+      status TEXT NOT NULL CHECK (status IN ('pending','ok','insufficient_evidence','escalated','vetoed','failed')),
+      escalation_reason TEXT CHECK (escalation_reason IN ('brain-recovery-exhausted','brain-unavailable','model-escalated')),
+      input_hash TEXT NOT NULL,
+      prefix_hash TEXT NOT NULL,
+      card_versions_json TEXT NOT NULL,
+      memory_query_ids_json TEXT NOT NULL,
+      final_output_hash TEXT,
+      final_output_json TEXT,
+      vetoes_json TEXT NOT NULL DEFAULT '[]',
+      started_at TEXT NOT NULL,
+      ended_at TEXT,
+      UNIQUE (project_id, idempotency_key)
+    )`,
+    `CREATE INDEX brain_calls_project_type ON brain_calls(project_id, call_type, started_at)`,
+    `CREATE TRIGGER brain_calls_no_delete BEFORE DELETE ON brain_calls BEGIN SELECT RAISE(ABORT, 'brain_calls are permanent'); END`,
+    `CREATE TRIGGER brain_calls_terminal_immutable BEFORE UPDATE ON brain_calls
+      BEGIN SELECT RAISE(ABORT, 'brain_calls inputs and terminal outcomes are immutable')
+      WHERE OLD.status <> 'pending' OR NEW.status = 'pending'
+        OR NEW.call_id IS NOT OLD.call_id
+        OR NEW.project_id IS NOT OLD.project_id
+        OR NEW.idempotency_key IS NOT OLD.idempotency_key
+        OR NEW.call_type IS NOT OLD.call_type
+        OR NEW.trigger_kind IS NOT OLD.trigger_kind
+        OR NEW.trigger_version IS NOT OLD.trigger_version
+        OR NEW.task_id IS NOT OLD.task_id
+        OR NEW.input_hash IS NOT OLD.input_hash
+        OR NEW.prefix_hash IS NOT OLD.prefix_hash
+        OR NEW.card_versions_json IS NOT OLD.card_versions_json
+        OR NEW.memory_query_ids_json IS NOT OLD.memory_query_ids_json
+        OR NEW.started_at IS NOT OLD.started_at;
+      END`,
+    `CREATE TABLE brain_call_attempts (
+      id TEXT PRIMARY KEY,
+      call_id TEXT NOT NULL REFERENCES brain_calls(call_id),
+      attempt_no INTEGER NOT NULL CHECK (attempt_no >= 1 AND attempt_no <= 3),
+      stage TEXT NOT NULL CHECK (stage IN ('primary','repair','cross_family_retry')),
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      model_family TEXT NOT NULL,
+      cli_version TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('valid','invalid_output','provider_error','vetoed')),
+      raw_output TEXT,
+      output_hash TEXT,
+      error_detail TEXT,
+      started_at TEXT NOT NULL,
+      ended_at TEXT NOT NULL,
+      UNIQUE (call_id, attempt_no)
+    )`,
+    `CREATE TRIGGER brain_call_attempts_no_delete BEFORE DELETE ON brain_call_attempts BEGIN SELECT RAISE(ABORT, 'brain_call_attempts are permanent'); END`,
+    `CREATE TRIGGER brain_call_attempts_immutable BEFORE UPDATE ON brain_call_attempts BEGIN SELECT RAISE(ABORT, 'brain_call_attempts are immutable'); END`,
+    `CREATE TABLE brain_overrides (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      call_id TEXT REFERENCES brain_calls(call_id),
+      author TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      scope_json TEXT NOT NULL,
+      expires_at TEXT,
+      followup_adr TEXT,
+      created_by_command TEXT NOT NULL REFERENCES commands(id),
+      created_at TEXT NOT NULL
+    )`,
+    `CREATE TRIGGER brain_overrides_no_delete BEFORE DELETE ON brain_overrides BEGIN SELECT RAISE(ABORT, 'brain_overrides are permanent'); END`,
+    `CREATE TRIGGER brain_overrides_immutable BEFORE UPDATE ON brain_overrides BEGIN SELECT RAISE(ABORT, 'brain_overrides are immutable'); END`,
   ],
 }
 
