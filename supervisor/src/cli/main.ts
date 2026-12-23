@@ -340,28 +340,27 @@ async function runBrain(argv: readonly string[]): Promise<number> {
     if (callType === undefined || filePath === undefined || !(BRAIN_CALL_TYPES as readonly string[]).includes(callType)) {
       return brainUsage()
     }
+    const reject = (message: string, errors: readonly string[]): number => {
+      process.stderr.write(`${message}\n`)
+      if (json) process.stdout.write(`${JSON.stringify({ allowed: false, vetoes: [], errors })}\n`)
+      return 1
+    }
     let raw: string
     try {
       raw = readFileSync(filePath, 'utf8')
     } catch (error) {
-      process.stderr.write(`تعذرت قراءة الملف: ${error instanceof Error ? error.message : String(error)}\n`)
-      return 1
+      return reject(`تعذرت قراءة الملف: ${error instanceof Error ? error.message : String(error)}`, ['unreadable-file'])
     }
     let parsed: unknown
     try {
       parsed = JSON.parse(raw)
     } catch (error) {
-      process.stderr.write(`تنسيق JSON غير صالح: ${error instanceof Error ? error.message : String(error)}\n`)
-      return 1
+      return reject(`تنسيق JSON غير صالح: ${error instanceof Error ? error.message : String(error)}`, ['malformed-json'])
     }
     const typedCall = callType as import('../brain/schemas.ts').BrainCallType
     const validation = validateBrainOutput(typedCall, parsed)
     if (!validation.ok) {
-      process.stderr.write(`فشل التحقق من مخطط المخرجات: ${validation.errors.join('; ')}\n`)
-      if (json) {
-        process.stdout.write(`${JSON.stringify({ allowed: false, vetoes: [], errors: validation.errors })}\n`)
-      }
-      return 1
+      return reject(`فشل التحقق من مخطط المخرجات: ${validation.errors.join('; ')}`, validation.errors)
     }
     const veto = evaluatePolicyVetoes(typedCall, validation.data)
     if (json) {
@@ -440,45 +439,50 @@ async function runBrain(argv: readonly string[]): Promise<number> {
         process.stderr.write(`تنسيق JSON غير صالح في ملف الحزمة: ${error instanceof Error ? error.message : String(error)}\n`)
         return 1
       }
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)
+        || !Object.hasOwn(parsed, 'taskBundle') || !Object.hasOwn(parsed, 'untrustedEvidence')) {
         process.stderr.write('بنية ملف الحزمة غير صالحة\n')
         return 1
       }
       const bundleObj = parsed as Record<string, unknown>
-      taskBundle = Object.hasOwn(bundleObj, 'taskBundle') ? bundleObj.taskBundle : {}
-      if (bundleObj.untrustedEvidence !== undefined) {
-        if (!Array.isArray(bundleObj.untrustedEvidence)) {
+      taskBundle = bundleObj.taskBundle
+      if (!Array.isArray(bundleObj.untrustedEvidence)) {
+        process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
+        return 1
+      }
+      for (const item of bundleObj.untrustedEvidence) {
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) {
           process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
           return 1
         }
-        for (const item of bundleObj.untrustedEvidence) {
-          if (item === null || typeof item !== 'object' || Array.isArray(item)) {
-            process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
-            return 1
-          }
-          const rec = item as Record<string, unknown>
-          if (
-            typeof rec.id !== 'string' ||
-            typeof rec.source !== 'string' ||
-            (rec.trust !== 'untrusted' && rec.trust !== 'verified') ||
-            typeof rec.content !== 'string'
-          ) {
-            process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
-            return 1
-          }
-          untrustedEvidence.push({ id: rec.id, source: rec.source, trust: rec.trust, content: rec.content })
+        const rec = item as Record<string, unknown>
+        if (
+          typeof rec.id !== 'string' ||
+          typeof rec.source !== 'string' ||
+          (rec.trust !== 'untrusted' && rec.trust !== 'verified') ||
+          typeof rec.content !== 'string'
+        ) {
+          process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
+          return 1
         }
+        untrustedEvidence.push({ id: rec.id, source: rec.source, trust: rec.trust, content: rec.content })
       }
     }
 
-    const built = buildBrainPrompt({
-      callType: callType as import('../brain/schemas.ts').BrainCallType,
-      coreCard,
-      stackCard: stack.card,
-      projectCard: project.card,
-      taskBundle,
-      untrustedEvidence,
-    })
+    let built: ReturnType<typeof buildBrainPrompt>
+    try {
+      built = buildBrainPrompt({
+        callType: callType as import('../brain/schemas.ts').BrainCallType,
+        coreCard,
+        stackCard: stack.card,
+        projectCard: project.card,
+        taskBundle,
+        untrustedEvidence,
+      })
+    } catch (error) {
+      process.stderr.write(`تعذر بناء الطلب: ${error instanceof Error ? error.message : String(error)}\n`)
+      return 1
+    }
     if (json) {
       process.stdout.write(`${JSON.stringify(built)}\n`)
     } else {

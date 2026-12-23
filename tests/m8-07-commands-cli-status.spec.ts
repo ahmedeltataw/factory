@@ -92,6 +92,7 @@ describe('M8-07 commands & apply edge cases', () => {
       { kind: 'brain.override', raw: '"string"', expected: 'missing-author' },
       { kind: 'brain.override', raw: '42', expected: 'missing-author' },
       { kind: 'brain.override', raw: JSON.stringify({ ...baseOverride, author: 123 }), expected: 'missing-author' },
+      { kind: 'brain.override', raw: '{"author":"a\\ud800","reason":"r","scope":["src"]}', expected: 'missing-author' },
       { kind: 'brain.override', raw: JSON.stringify({ ...baseOverride, reason: ['bad'] }), expected: 'missing-reason' },
       { kind: 'brain.override', raw: JSON.stringify({ ...baseOverride, scope: ['src/a', null] }), expected: 'invalid-scope' },
       { kind: 'brain.override', raw: JSON.stringify({ ...baseOverride, scope: ['src/a', {}] }), expected: 'invalid-scope' },
@@ -214,8 +215,22 @@ describe('M8-07 CLI pure and override validation', () => {
     expect(existsSync(join(emptyDir, 'state.sqlite'))).toBe(false)
   })
 
+  it.each([['missing', undefined, 'unreadable-file'], ['malformed', '{bad', 'malformed-json']])(
+    'CHK-M8-07-b: brain validate --json reports a %s file as JSON', (name, content, code) => {
+      const file = join(emptyDir, `${name}-input.json`)
+      if (content !== undefined) writeFileSync(file, content)
+      const res = runCli(emptyDir, 'brain', 'validate', '--type', 'plan', '--file', file, '--json')
+      expect(res.status).toBe(1)
+      expect(res.stderr).toMatch(/\p{Script=Arabic}/u)
+      expect(JSON.parse(res.stdout)).toEqual({ allowed: false, vetoes: [], errors: [code] })
+    })
+
   it.each([
     ['null', 'null'],
+    ['no declared fields', '{"name":"x"}'],
+    ['missing untrustedEvidence', '{"taskBundle":{}}'],
+    ['missing taskBundle', '{"untrustedEvidence":[]}'],
+    ['nesting too deep', `{"taskBundle":${'['.repeat(20_000)}${']'.repeat(20_000)},"untrustedEvidence":[]}`],
     ['array', '[]'],
     ['primitive', '"hello"'],
     ['non-array untrustedEvidence', JSON.stringify({ taskBundle: {}, untrustedEvidence: 'bad' })],
@@ -303,8 +318,8 @@ describe('M8-07 status zero-attempt, override-only & sanitization', () => {
             callType: 'unblock',
             status: 'escalated',
             escalationReason: 'brain-unavailable\r\n\u0000\u202eforged-line',
-            startedAt: createdAt,
-            endedAt: createdAt,
+            startedAt: 'z\u001b[2J\nFAKE',
+            endedAt: 'y\r\nspoof',
             attempts: 0,
           },
         ],

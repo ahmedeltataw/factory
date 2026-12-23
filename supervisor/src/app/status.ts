@@ -1600,9 +1600,9 @@ export function formatStatus(status: Status): string {
     )
     for (const call of b.recent) {
       const reasonPart = call.escalationReason !== null ? `، السبب=${sanitizeLine(call.escalationReason)}` : ''
-      const endedPart = call.endedAt !== null ? `، الانتهاء=${call.endedAt}` : ''
+      const endedPart = call.endedAt !== null ? `، الانتهاء=${sanitizeLine(call.endedAt)}` : ''
       lines.push(
-        `استدعاء العقل: المعرف=${sanitizeLine(call.callId)}، المشروع=${sanitizeLine(call.projectId)}، النوع=${call.callType}، الحالة=${call.status}، المحاولات=${call.attempts}، البدء=${call.startedAt}${endedPart}${reasonPart}`,
+        `استدعاء العقل: المعرف=${sanitizeLine(call.callId)}، المشروع=${sanitizeLine(call.projectId)}، النوع=${call.callType}، الحالة=${call.status}، المحاولات=${call.attempts}، البدء=${sanitizeLine(call.startedAt)}${endedPart}${reasonPart}`,
       )
     }
   }
