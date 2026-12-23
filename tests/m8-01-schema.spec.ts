@@ -32,9 +32,12 @@ const override = {
   id: 'override', project_id: 'p', call_id: null, author: 'designer', reason: 'approved',
   scope_json: '["src"]', created_by_command: 'c1', created_at: '2026-11-19T00:00:00.000Z',
 }
-function insert(db: DatabaseSync, table: string, values: Record<string, SQLInputValue>): void {
+function insert(
+  db: DatabaseSync, table: string, values: Record<string, SQLInputValue>,
+  mode: 'INSERT' | 'INSERT OR REPLACE' = 'INSERT',
+): void {
   const columns = Object.keys(values)
-  db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
+  db.prepare(`${mode} INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
     .run(...Object.values(values))
 }
 
@@ -43,6 +46,7 @@ describe('M8-01 brain audit constraints', () => {
   beforeAll(() => {
     db = openStore(databasePath())
     db.exec(`
+      PRAGMA recursive_triggers = OFF;
       INSERT INTO projects VALUES ('p', 'Project', 'now'), ('other', 'Other', 'now');
       INSERT INTO commands VALUES ('c1', 'p', 'task.create', '{}', 'now'), ('c2', 'p', 'task.create', '{}', 'now');
       INSERT INTO tasks (id, project_id, created_by_command, title, status, created_at, updated_at)
@@ -77,7 +81,9 @@ describe('M8-01 brain audit constraints', () => {
     ])
     expect(db.prepare('PRAGMA index_info(brain_calls_project_type)').all().map(row => row.name))
       .toEqual(['project_id', 'call_type', 'started_at'])
-    insert(db, 'brain_calls', call)
+    const { trigger_version: _version, ...unversioned } = call
+    insert(db, 'brain_calls', unversioned)
+    expect(db.prepare('SELECT trigger_version FROM brain_calls').get()).toEqual({ trigger_version: 1 })
     insert(db, 'brain_call_attempts', attempt)
     insert(db, 'brain_overrides', override)
     expect(db.prepare('SELECT task_id, escalation_reason, final_output_hash, final_output_json, vetoes_json, ended_at FROM brain_calls').get())
@@ -112,7 +118,8 @@ describe('M8-01 brain audit constraints', () => {
   it.each([
     ['call_type', 'admit'], ['call_type', 'unknown'], ['call_type', 'PLAN'],
     ['status', 'running'], ['status', 'unknown'], ['status', ''],
-    ['trigger_version', 0], ['trigger_version', -1],
+    ['trigger_version', 0], ['trigger_version', -1], ['trigger_version', 1.5],
+    ['trigger_version', '1.5'], ['trigger_version', 'invalid'],
     ['escalation_reason', 'unknown'],
   ])('rejects invalid brain_calls.%s = %s', (column, value) => {
     expect(() => insert(db, 'brain_calls', { ...call, [column]: value })).toThrow(/CHECK constraint failed/)
@@ -120,27 +127,37 @@ describe('M8-01 brain audit constraints', () => {
 
   it.each([
     ['stage', 'fallback'], ['stage', 'PRIMARY'], ['outcome', 'failed'], ['outcome', ''],
-    ['attempt_no', 0], ['attempt_no', -1], ['attempt_no', 4],
+    ['attempt_no', 0], ['attempt_no', -1], ['attempt_no', 4], ['attempt_no', 1.5],
+    ['attempt_no', '1.5'], ['attempt_no', 'invalid'],
   ])('rejects invalid brain_call_attempts.%s = %s', (column, value) => {
     insert(db, 'brain_calls', call)
     expect(() => insert(db, 'brain_call_attempts', { ...attempt, [column]: value })).toThrow(/CHECK constraint failed/)
+  })
+
+  it("applies INTEGER affinity to text '1' before evaluating the CHECK constraints", () => {
+    insert(db, 'brain_calls', { ...call, trigger_version: '1' })
+    insert(db, 'brain_call_attempts', { ...attempt, attempt_no: '1' })
+    expect(db.prepare('SELECT trigger_version, typeof(trigger_version) AS storage FROM brain_calls').get())
+      .toEqual({ trigger_version: 1, storage: 'integer' })
+    expect(db.prepare('SELECT attempt_no, typeof(attempt_no) AS storage FROM brain_call_attempts').get())
+      .toEqual({ attempt_no: 1, storage: 'integer' })
   })
 
   it('enforces every required value and foreign-key reference', () => {
     insert(db, 'brain_calls', call)
     for (const [table, values, required] of [
       ['brain_calls', { ...call, call_id: 'new', idempotency_key: 'new', vetoes_json: '[]' }, [
-        'project_id', 'idempotency_key', 'call_type', 'trigger_kind', 'trigger_version', 'status',
+        'call_id', 'project_id', 'idempotency_key', 'call_type', 'trigger_kind', 'trigger_version', 'status',
         'input_hash', 'prefix_hash', 'card_versions_json', 'memory_query_ids_json', 'vetoes_json', 'started_at',
       ]],
       ['brain_call_attempts', attempt, [
-        'call_id', 'attempt_no', 'stage', 'provider', 'model', 'model_family', 'cli_version', 'outcome', 'started_at', 'ended_at',
+        'id', 'call_id', 'attempt_no', 'stage', 'provider', 'model', 'model_family', 'cli_version', 'outcome', 'started_at', 'ended_at',
       ]],
-      ['brain_overrides', override, ['project_id', 'author', 'reason', 'scope_json', 'created_by_command', 'created_at']],
+      ['brain_overrides', override, ['id', 'project_id', 'author', 'reason', 'scope_json', 'created_by_command', 'created_at']],
     ] as const) {
       for (const name of required) {
         expect(() => insert(db, table, { ...values, [name]: null }), `${table}.${name}`)
-          .toThrow(/NOT NULL constraint failed/)
+          .toThrow(`NOT NULL constraint failed: ${table}.${name}`)
       }
     }
     for (const values of [{ project_id: 'missing' }, { task_id: 'missing' }]) {
@@ -165,6 +182,22 @@ describe('M8-01 brain audit constraints', () => {
     insert(db, 'brain_overrides', override)
     expect(() => insert(db, 'brain_overrides', override)).toThrow(/UNIQUE constraint failed/)
     insert(db, 'brain_overrides', { ...override, id: 'other', call_id: 'other', expires_at: 'later', followup_adr: 'ADR-1' })
+  })
+
+  it.each([
+    ['brain_calls', 'call_id', { ...call, status: 'ok' }, { ...call, idempotency_key: 'new' }],
+    ['brain_calls', 'project_id, idempotency_key', { ...call, status: 'ok' }, { ...call, call_id: 'new' }],
+    ['brain_call_attempts', 'id', attempt, { ...attempt, attempt_no: 2 }],
+    ['brain_call_attempts', 'call_id, attempt_no', attempt, { ...attempt, id: 'new' }],
+    ['brain_overrides', 'id', override, { ...override, reason: 'changed' }],
+  ] as const)('blocks INSERT OR REPLACE on %s (%s) with recursive triggers off', (table, _key, original, replacement) => {
+    if (table === 'brain_call_attempts') insert(db, 'brain_calls', call)
+    insert(db, table, original)
+    const rows = db.prepare(`SELECT * FROM ${table}`)
+    const before = rows.all()
+    expect(() => insert(db, table, replacement, 'INSERT OR REPLACE'))
+      .toThrow(`UNIQUE constraint failed: ${table} are permanent`)
+    expect(rows.all()).toEqual(before)
   })
 
   it.each([

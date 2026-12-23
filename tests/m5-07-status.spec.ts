@@ -87,11 +87,11 @@ describe('M5-07 status unit and mutation tests', () => {
       const dir = makeDir()
       const db = openStore(join(dir, 'state.sqlite'))
       try {
-        db.exec('PRAGMA user_version = 10')
+        db.exec('PRAGMA user_version = 11')
       } finally {
         db.close()
       }
-      expect(() => readStatus(dir, { nowMs: 1000, staleAfterMs: 500 })).toThrow('status: unsupported schema version 10')
+      expect(() => readStatus(dir, { nowMs: 1000, staleAfterMs: 500 })).toThrow('status: unsupported schema version 11')
 
       const originalPrepare = DatabaseSync.prototype.prepare
       DatabaseSync.prototype.prepare = function (sql: string, ...rest: any[]) {

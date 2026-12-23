@@ -138,7 +138,7 @@ const oldTablesWithoutTasks = [
 
 it('CHK-M7-01-a: fresh and v8 databases upgrade without data loss and preserve constraints', () => {
   const fresh = openStore(databasePath())
-  try { expect(fresh.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 }) } finally { fresh.close() }
+  try { expect(fresh.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 }) } finally { fresh.close() }
   const path = databasePath(); fixture(path)
   const before = new DatabaseSync(path)
   const beforeRows = Object.fromEntries(oldTablesWithoutTasks.map(name => [name, before.prepare(`SELECT * FROM ${name}`).all()]))
@@ -148,7 +148,7 @@ it('CHK-M7-01-a: fresh and v8 databases upgrade without data loss and preserve c
   for (let pass = 0; pass < 2; pass++) {
     const db = openStore(path)
     try {
-      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 9 })
+      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 })
       for (const name of oldTablesWithoutTasks) {
         expect(db.prepare(`SELECT * FROM ${name}`).all()).toEqual(beforeRows[name])
       }
@@ -210,7 +210,7 @@ it('CHK-M7-01-b: migration failure rolls back and future version is refused unch
   } finally { check.close() }
 
   const futurePath = databasePath(); const future = new DatabaseSync(futurePath)
-  future.exec("CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES ('preserved'); PRAGMA user_version = 10"); future.close()
+  future.exec("CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES ('preserved'); PRAGMA user_version = 11"); future.close()
   const hash = () => createHash('sha256').update(readFileSync(futurePath)).digest('hex')
   const before = hash()
   let futureOpened: DatabaseSync | undefined
@@ -218,7 +218,7 @@ it('CHK-M7-01-b: migration failure rolls back and future version is refused unch
   expect(hash()).toBe(before)
   const probe = new DatabaseSync(futurePath)
   try {
-    expect(probe.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 })
+    expect(probe.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 })
     expect(probe.prepare('SELECT * FROM future_data').all()).toEqual([{ value: 'preserved' }])
   } finally { probe.close() }
 })
@@ -342,7 +342,7 @@ it('CHK-M7-01-d: status on a v9 DB with M6-shaped data gives the M6 output with 
           { name: 'devops', ord: 4, status: 'locked', openedAt: null, closedAt: null, tasks: { ready: 0, progress: 0, blocked: 0, failed: 0, done: 0, dropped: 0 } },
           { name: 'handover', ord: 5, status: 'locked', openedAt: null, closedAt: null, tasks: { ready: 0, progress: 0, blocked: 0, failed: 0, done: 0, dropped: 0 } },
         ],
-        schemaVersion: 9,
+        schemaVersion: 10,
         limits: null, quota: null, budget: null, dispatch: 'open',
         recordedCommandCount: 6,
         commands: { recorded: 6, applied: 1, rejected: 2, pending: 3 },
@@ -397,7 +397,7 @@ it('CHK-M7-01-d: status on a v9 DB with M6-shaped data gives the M6 output with 
       expect(status).toEqual(expectedStatus)
 
       const arabic = formatStatus(status as unknown as Status)
-      expect(arabic).toContain('إصدار المخطط: 9')
+      expect(arabic).toContain('إصدار المخطط: 10')
       expect(arabic).toContain('عدد الأوامر المسجلة: 6')
       expect(arabic).toContain('Example task')
       expect(arabic).toContain('task-one')
