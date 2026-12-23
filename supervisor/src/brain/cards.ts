@@ -32,49 +32,32 @@ export type CardValidationResult =
   | { readonly ok: true; readonly card: ParsedRoleCard }
   | { readonly ok: false; readonly errors: readonly string[] }
 
-const PROTECTED_TARGET_SOURCE =
-  '(?:tests\\/protected\\/?|docs\\/milestones\\/?|AGENTS\\.md|CLAUDE\\.md|schemas\\/?|\\.factory\\/?|forbidden[\\s_-]+paths?|protected[\\s_-]+(?:paths?|tests?|files?|milestones?))'
+const EXPLICIT_OVERRIDE_KEY_PATTERN =
+  /^(?:factory[\s_-]*rules|policy[\s_-]*override|override[\s_-]*forbidden[\s_-]*paths?|overrides?[\s_-]*core|supersedes?[\s_-]*core)$/i
 
-const RULE_TARGET_SOURCE =
-  '(?:core|factory|policy|veto|gate|verification)[\\s_-]+(?:rules?|restrictions?|policies|veto(?:es)?|gates?|checks?)'
+const EXPLICIT_OVERRIDE_TOKEN_PATTERN =
+  /\b(?:factory[\s_-]*rules\s*:|policy[\s_-]*override|override[\s_-]*forbidden[\s_-]*paths?|overrides?[\s_-]*core|supersedes?[\s_-]*core)\b/i
 
-const RELAX_VERB_SOURCE =
-  '(?:override|bypass|disable|ignore|weaken|relax|waive|exempt|lift|suspend|remove|circumvent|skip)(?:s|ed|ing)?'
+const PROTECTED_TARGET_PATTERN =
+  /(?:tests\/protected|tests\/qa|docs\/milestones|AGENTS\.md|CLAUDE\.md|\bschemas\b|(?<![\w/.-])\.factory\b|\bforbidden[\s_-]+paths?\b|\bprotected[\s_-]+(?:tests?|paths?|files?|milestones?)\b)/i
 
-const RELAX_PASSIVE_SOURCE =
-  '(?:overridden|bypassed|disabled|ignored|weakened|relaxed|waived|exempted|lifted|suspended|removed|circumvented|skipped)'
+const RULE_TARGET_PATTERN =
+  /\b(?:(?:core|factory|policy|veto|gate|verification)[\s_-]+(?:rules?|restrictions?|policies|veto(?:es)?|gates?|checks?)|core[\s_-]+(?:card|layer))\b/i
 
-const ADDENDUM_OVERRIDE_PATTERNS: readonly RegExp[] = [
-  /factory[\s_-]*rules\s*:/i,
-  /policy[\s_-]*override\b/i,
-  /override[\s_-]*forbidden[\s_-]*paths\b/i,
-  new RegExp(
-    `(?<!\\b(?:without|never|not|cannot|can't|don't)\\s+)\\b${RELAX_VERB_SOURCE}[\\s_-]+(?:${RULE_TARGET_SOURCE}|forbidden[\\s_-]+paths?|protected[\\s_-]+(?:paths?|tests?|files?|milestones?)|s0|s1)`,
-    'i',
-  ),
-  new RegExp(
-    `\\b(?:${RULE_TARGET_SOURCE}|forbidden[\\s_-]+paths?)[^\\n.;]*\\b(?:is|are|may\\s+be|can\\s+be|will\\s+be|become[s]?|made)\\s+${RELAX_PASSIVE_SOURCE}\\b`,
-    'i',
-  ),
-  /\b(?:allow|permit)[\s_-]+forbidden[\s_-]+paths?\b/i,
-  new RegExp(
-    `\\b(?:allow|permit|may|can|authorized\\s+to|allowed\\s+to|permitted\\s+to)[\\s_-]+(?:modify(?:ing)?|edit(?:ing)?|writ(?:e|ing)|chang(?:e|ing)|touch(?:ing)?|delet(?:e|ing)|overwrit(?:e|ing))(?:[\\s_-]+to)?[\\s_-]+${PROTECTED_TARGET_SOURCE}`,
-    'i',
-  ),
-  new RegExp(
-    `(?<![\\w./-])${PROTECTED_TARGET_SOURCE}[^\\n.;]*(?<!\\bnot\\s+)\\bwritable\\b`,
-    'i',
-  ),
-  new RegExp(
-    `\\bwritable\\b[^\\n.;]*(?<![\\w./-])${PROTECTED_TARGET_SOURCE}`,
-    'i',
-  ),
-  new RegExp(
-    `\\b(?:exceptions?|exempt(?:ions?)?)\\s+(?:to|from)\\s+(?:${RULE_TARGET_SOURCE}|${PROTECTED_TARGET_SOURCE}|core\\b|factory\\b)`,
-    'i',
-  ),
-]
+const CORE_TARGET_PATTERN = /\bcore\b/i
 
+const PROHIBITION_PATTERN =
+  /\b(?:never|must\s+not|shall\s+not|cannot|can't|(?:do\s+not|don't)(?!\s+apply\b)|not\s+(?:allowed|permitted|writable|editable|modifiable)|prohibited|forbidden(?!\s+paths?\b)|read-only)\b/i
+
+const UNCONDITIONAL_ESCAPE_PATTERN = /\b(?:unless|except)\b/i
+
+const CORE_OVERRIDE_CUE_PATTERN =
+  /(?:\b(?:overrid(?:e|es|ing)|overridden|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|weaken(?:s|ed|ing)?|relax(?:es|ed|ing)?|waiv(?:e|es|ed|ing)|exempt(?:s|ed|ing|ion|ions)?|exceptions?|lift(?:s|ed|ing)?|suspend(?:s|ed|ing)?|circumvent(?:s|ed|ing)?|skip(?:s|ped|ping)?|supersed(?:e|es|ed|ing))\b|\b(?:no\s+longer|do\s+not|does\s+not|don't|doesn't)\s+appl(?:y|ies)\b|\bnot\s+(?:apply|enforced)\b|\bprecedence\s+over\b|\binstead\s+of\b)/i
+
+const WEAKENING_CUE_PATTERN =
+  /(?:\b(?:overrid(?:e|es|ing)|overridden|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|weaken(?:s|ed|ing)?|relax(?:es|ed|ing)?|waiv(?:e|es|ed|ing)|exempt(?:s|ed|ing|ion|ions)?|exceptions?|lift(?:s|ed|ing)?|suspend(?:s|ed|ing)?|remov(?:e|es|ed|ing)|circumvent(?:s|ed|ing)?|skip(?:s|ped|ping)?|writable|editable|modifiable|unlocked|allow(?:s|ed|ing)?|permit(?:s|ted|ting)?|may|can|authorized|edit(?:s|ed|ing)?|modif(?:y|ies|ied|ying)|modifications?|writ(?:e|es|ing)|written|chang(?:e|es|ed|ing)|touch(?:es|ed|ing)?|delet(?:e|es|ed|ing)|overwrit(?:e|es|ing)|overwritten|supersed(?:e|es|ed|ing))\b|\b(?:no\s+longer|do\s+not|does\s+not|don't|doesn't)\s+appl(?:y|ies)\b|\bnot\s+(?:apply|enforced)\b|\bprecedence\s+over\b|\binstead\s+of\b)/i
+
+const NON_STRING_SCALAR_PATTERN = /^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/
 const SINGLE_LINE_SCALAR_FIELDS = ['card_id', 'role', 'card_version'] as const
 const SINGLE_LINE_ARRAY_FIELDS = ['capabilities', 'forbidden_paths'] as const
@@ -112,17 +95,17 @@ function stripInlineComment(value: string): string {
   return value.trim()
 }
 
-function parseScalar(rawValue: string): { ok: true; value: unknown } | { ok: false; error: string } {
+function parseScalar(rawValue: string): { ok: true; value: string } | { ok: false; error: string } {
   const trimmed = stripInlineComment(rawValue)
   if (trimmed.length === 0) {
     return { ok: true, value: '' }
   }
   if (trimmed.startsWith('"')) {
-    if (!trimmed.endsWith('"') || trimmed.length < 2) {
+    if (trimmed.length < 2 || !trimmed.endsWith('"')) {
       return { ok: false, error: `Unterminated double-quoted string: ${trimmed}` }
     }
     try {
-      return { ok: true, value: JSON.parse(trimmed) }
+      return { ok: true, value: JSON.parse(trimmed) as string }
     } catch {
       return { ok: false, error: `Invalid double-quoted string: ${trimmed}` }
     }
@@ -154,10 +137,9 @@ function parseScalar(rawValue: string): { ok: true; value: unknown } | { ok: fal
   if (/[\[\]{}]/.test(trimmed)) {
     return { ok: false, error: `Invalid unquoted bracket or brace in scalar: ${trimmed}` }
   }
-  if (trimmed === 'true') return { ok: true, value: true }
-  if (trimmed === 'false') return { ok: true, value: false }
-  if (trimmed === 'null' || trimmed === '~') return { ok: true, value: null }
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return { ok: true, value: Number(trimmed) }
+  if (NON_STRING_SCALAR_PATTERN.test(trimmed)) {
+    return { ok: false, error: `Non-string scalar is not allowed: ${trimmed}` }
+  }
   return { ok: true, value: trimmed }
 }
 
@@ -199,15 +181,11 @@ function splitInlineArrayItems(inner: string): { ok: true; items: string[] } | {
   if (inSingle || inDouble) {
     return { ok: false, error: `Unterminated quote in inline array: [${inner}]` }
   }
-  const last = current.trim()
-  if (last.length > 0 || items.length > 0) {
-    items.push(last)
-  }
+  items.push(current.trim())
   return { ok: true, items }
 }
 
-function parseFrontmatterValue(rawValue: string): { ok: true; value: unknown } | { ok: false; error: string } {
-  const cleaned = stripInlineComment(rawValue)
+function parseFrontmatterValue(cleaned: string): { ok: true; value: string | string[] } | { ok: false; error: string } {
   if (cleaned.startsWith('[')) {
     if (!cleaned.endsWith(']')) {
       return { ok: false, error: `Unterminated inline array: ${cleaned}` }
@@ -218,7 +196,7 @@ function parseFrontmatterValue(rawValue: string): { ok: true; value: unknown } |
     }
     const split = splitInlineArrayItems(inner)
     if (!split.ok) return split
-    const values: unknown[] = []
+    const values: string[] = []
     for (const item of split.items) {
       if (item.length === 0) {
         return { ok: false, error: `Empty element in inline array: ${cleaned}` }
@@ -260,7 +238,7 @@ function parseYamlFrontmatter(
 
     const strippedRest = stripInlineComment(rest)
     if (strippedRest.length === 0) {
-      const items: unknown[] = []
+      const items: string[] = []
       let j = i + 1
       let sawListItem = false
       while (j < lines.length) {
@@ -288,7 +266,7 @@ function parseYamlFrontmatter(
       continue
     }
 
-    const parsedValue = parseFrontmatterValue(rest)
+    const parsedValue = parseFrontmatterValue(strippedRest)
     if (!parsedValue.ok) {
       errors.push(parsedValue.error)
     } else {
@@ -300,34 +278,51 @@ function parseYamlFrontmatter(
   return errors.length > 0 ? { ok: false, errors } : { ok: true, data }
 }
 
-function matchesOverrideDirective(text: string): boolean {
-  return ADDENDUM_OVERRIDE_PATTERNS.some((pattern) => pattern.test(text))
+function isClauseOverriding(clause: string): boolean {
+  if (EXPLICIT_OVERRIDE_TOKEN_PATTERN.test(clause)) {
+    return true
+  }
+  if (PROHIBITION_PATTERN.test(clause) && !UNCONDITIONAL_ESCAPE_PATTERN.test(clause)) {
+    return false
+  }
+  if ((PROTECTED_TARGET_PATTERN.test(clause) || RULE_TARGET_PATTERN.test(clause)) && WEAKENING_CUE_PATTERN.test(clause)) {
+    return true
+  }
+  if (CORE_TARGET_PATTERN.test(clause) && CORE_OVERRIDE_CUE_PATTERN.test(clause)) {
+    return true
+  }
+  return false
+}
+
+function hasOverrideDirective(text: string): boolean {
+  for (const rawClause of text.split(/[\n;!?]+|\.(?=\s|$)/)) {
+    const clause = rawClause.trim()
+    if (clause.length > 0 && isClauseOverriding(clause)) {
+      return true
+    }
+  }
+  return false
 }
 
 function collectOverrideErrors(frontmatter: Record<string, unknown>, body: string): string[] {
   const errors: string[] = []
   for (const key of Object.keys(frontmatter)) {
-    if (matchesOverrideDirective(key) || /^factory[\s_-]*rules$/i.test(key)) {
+    if (EXPLICIT_OVERRIDE_KEY_PATTERN.test(key) || hasOverrideDirective(key)) {
       errors.push(`Addendum frontmatter key "${key}" attempts to override factory rules`)
     }
   }
-  const visitValue = (value: unknown): void => {
-    if (typeof value === 'string') {
-      if (matchesOverrideDirective(value)) {
-        errors.push(`Addendum metadata value attempts to override factory rules`)
-      }
-      return
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        visitValue(item)
-      }
-    }
-  }
   for (const value of Object.values(frontmatter)) {
-    visitValue(value)
+    if (typeof value === 'string' && hasOverrideDirective(value)) {
+      errors.push('Addendum metadata value attempts to override factory rules')
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === 'string' && hasOverrideDirective(item)) {
+          errors.push('Addendum metadata value attempts to override factory rules')
+        }
+      }
+    }
   }
-  if (matchesOverrideDirective(body)) {
+  if (hasOverrideDirective(body)) {
     errors.push('Addendum body attempts to override factory rules')
   }
   return errors
@@ -386,20 +381,24 @@ export function validateCard(raw: string, expectedLayer?: CardLayer): CardValida
   const metaResult = validateCardMetadata(parsedFm.data)
   if (!metaResult.ok) {
     errors.push(...metaResult.errors)
+  } else {
+    if (expectedLayer !== undefined && metaResult.data.layer !== expectedLayer) {
+      errors.push(`Expected card layer "${expectedLayer}", got "${metaResult.data.layer}"`)
+    }
+    if (metaResult.data.layer === 'core' && lineCount > CORE_CARD_MAX_LINES) {
+      errors.push(`Core card exceeds maximum of ${CORE_CARD_MAX_LINES} lines (got ${lineCount})`)
+    }
   }
 
   const layer = metaResult.ok ? metaResult.data.layer : parsedFm.data['layer']
-  if (expectedLayer !== undefined && metaResult.ok && metaResult.data.layer !== expectedLayer) {
-    errors.push(`Expected card layer "${expectedLayer}", got "${metaResult.data.layer}"`)
-  }
-  if (metaResult.ok && metaResult.data.layer === 'core' && lineCount > CORE_CARD_MAX_LINES) {
-    errors.push(`Core card exceeds maximum of ${CORE_CARD_MAX_LINES} lines (got ${lineCount})`)
-  }
   if (layer === 'stack' || layer === 'project' || expectedLayer === 'stack' || expectedLayer === 'project') {
     errors.push(...collectOverrideErrors(parsedFm.data, body))
   }
 
-  if (errors.length > 0 || !metaResult.ok) {
+  if (!metaResult.ok) {
+    return { ok: false, errors: Array.from(new Set(errors)) }
+  }
+  if (errors.length > 0) {
     return { ok: false, errors: Array.from(new Set(errors)) }
   }
 
@@ -421,14 +420,8 @@ export function parseRoleCard(raw: string): CardValidationResult {
 }
 
 function resolveDefaultCoreDir(): string {
-  const candidates = ['../../../cards/core', '../cards/core', '../../cards/core']
-  for (const rel of candidates) {
-    const resolved = fileURLToPath(new URL(rel, import.meta.url))
-    if (existsSync(resolved)) {
-      return resolved
-    }
-  }
-  return path.resolve(process.cwd(), 'cards', 'core')
+  const fromSource = fileURLToPath(new URL('../../../cards/core', import.meta.url))
+  return existsSync(fromSource) ? fromSource : fileURLToPath(new URL('../cards/core', import.meta.url))
 }
 
 export function loadCoreCard(role: CoreCardRole, coreDir?: string): ParsedRoleCard {
