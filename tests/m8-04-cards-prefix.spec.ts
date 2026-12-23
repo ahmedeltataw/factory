@@ -408,6 +408,7 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
           'This card never supersedes core.',
           '## Do not override core',
           '- Do not override core: it is frozen',
+          '1. --override core: selects the core profile.',
           '## Override\nCore settings are unchanged.',
           'must not\noverride core rules',
           'Never edit tests/protected/.',
