@@ -54,9 +54,9 @@ afterEach(() => {
 
 function seedPending(input: BrainCallRequest): void {
   db.prepare([
-    'INSERT INTO brain_calls (call_id, project_id, idempotency_key, call_type, trigger_kind, status,',
+    'INSERT INTO brain_calls (call_id, project_id, idempotency_key, call_type, trigger_kind, trigger_version, status,',
     'input_hash, prefix_hash, card_versions_json, memory_query_ids_json, started_at)',
-    "VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
+    "VALUES (?, ?, ?, ?, ?, 1, 'pending', ?, ?, ?, ?, ?)",
   ].join(' ')).run(input.callId!, input.projectId, input.idempotencyKey, input.callType, input.triggerKind,
     input.prompt.inputHash, input.prompt.prefixHash, JSON.stringify(input.prompt.cardVersions),
     JSON.stringify(input.memoryQueryIds), timestamp)
