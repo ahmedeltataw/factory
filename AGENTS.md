@@ -14,13 +14,14 @@ This file is for any agent (Claude, Codex, Gemini/Antigravity, OpenCode, ...) th
 
 | Role | Who | Does | Never |
 |---|---|---|---|
-| Lead | Gemini 4 Neon (`gemini-4-neon`, Antigravity `antigravity_agy_eltatawy30`, effort `high`) *(updated 2026-11-19)* | writes card specs and briefs, runs gates outside sandboxes, records evidence, merges, pushes | writes product or test code |
-| Builder | **High/Critical:** `gemini-4-argon` / `gemini-4-hydrogen` (Antigravity `antigravity_agy_eltatawy30`), plus `gpt-6.1-sol` (Codex, sole active Codex model, `reasoningEffort: "xhigh"` / Extra High). **Medium/Low:** `gemini-3.8-flash-high` (Antigravity). **Support / small low-risk:** OpenCode `deepseek-v4.1-flash-free` / `big-pickle` (`glm` excluded) — **Lead must strictly verify every OpenCode output** | implements one card inside its allowed paths | commits, edits outside allowed paths |
-| Reviewer | Gemini/OpenCode-built → `gpt-6.1-sol` (Codex — sole active Codex model, `reasoningEffort: "xhigh"` / Extra High). Codex (`gpt-6.1-sol`)-built → `gemini-4-argon` / `gemini-4-hydrogen` / `gemini-3.8-flash-high` (Antigravity, read-only) or Claude Sonnet (`claude-sonnet-5-5`, read-only). **Hard rule: Reviewer is never from the Builder's model family** | read-only review, verdict `approve` or `changes` | edits files |
+| Lead | Antigravity / Gemini 4 (`gemini-4-neon` / `gemini-4-carbon`, `AGY_1..4`) *(tri-consensus update 2026-12-23)* | writes card specs and briefs, runs gates outside sandboxes, runs serialized `instinct qa-audit`, records evidence, merges, pushes | writes product implementation code directly without cross-family separation |
+| Builder | **Codex (`~50%`, 5 accounts `codex`, `codex_250`, `codex_sol_1000`, `codex_4`, `codex_5`):** `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol` (`reasoningEffort: "xhigh"` on high/critical). **Gemini 4 (`~42%`, 4 accounts `AGY_1..4`):** `gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-4-hydrogen`. **OpenCode (`tier: "emergency_only"`, `0%` normal):** strictly forbidden in normal operation (break-glass only if 2 primary families are simultaneously exhausted AND `data_class === 'open'`). | implements one card inside its allowed paths | commits, edits outside allowed paths |
+| Reviewer | Gemini 4-built → Codex (`gpt-6.3-astra` / `gpt-6.2-sol` / `gpt-6.1-terra` / `gpt-6.1-sol`, `xhigh`, read-only). Codex-built → Gemini 4 (`gemini-4-neon` / `gemini-4-carbon` / `gemini-helium` / `gemini-4-hydrogen`, read-only). **`high`-risk 3rd-family review & critical Brain decisions (`<= 8%` hard cap):** Claude (`claudeAgent`: `claude-opus-5-6`, `claude-sonnet-5-6`, read-only). **Hard rule: Reviewer is never from the Builder's model family** | read-only review, verdict `approve` or `changes` | edits files |
+| QA Inspector | **Instinct QA** (`C:/Users/DownTown/.local/bin/instinct.cmd` -> `127.0.0.1:8788`, serialized max `1` host-wide) | read-only zero-escape QA audit (`VERDICT: CLEAN` on commit `SHA`) and `tests/qa/` repro specs (M9 pillar) | modifies production files directly |
 | Owner | Ahmed | decisions, runs `acceptance/M<n>.ps1` at milestone close | |
-| Muse | Meta's agent, via repo `factory-muse-inbox` | mirrors the board to Notion, CI triage notes, drafts, web research | writes to this repo |
+| Muse | Meta's agent ("رفاعي"), via `tg-hub.mjs` / `board.mjs` / `factory-muse-inbox` | mirrors the board to Notion, async governance review (`review_debts` hybrid gate in M9), CI triage notes | writes to this repo |
 
-Paused / retired / excluded models (owner, 2026-11-18/19): `gpt-6.1-terra` and **all other Codex models except `gpt-6.1-sol`** (including `gpt-6-luna`); `gemini-4-carbon`, `gemini-pro-orchestrator`; OpenCode `glm` (`glm-5.3-flash-free`). Do not dispatch to them.
+Retired / excluded model IDs (2026-12-23): replace legacy `gemini-3.8-flash*` and `gemini-4-argon*` references with live Gemini 4 models (`gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-4-hydrogen`). Do not dispatch normal work to `OpenCode` (`tier: "emergency_only"`, `0%`). Keep host worker concurrency `<= 5` total (`<= 2` T3 UI `delegate_task`) to protect `16 GB RAM`.
 
 Communication (owner rules, 2026-11-11 & 2026-11-17):
 - Telegram group "Ai chat" is the chat channel. The Lead posts there with its bot (@Aeclaude_bot); Muse posts as the user "رفاعي". Keep the Telegram listener (`bash briefs/factory-listen.sh`) running at all times; never stop it for any reason, and restart it right after every wakeup.
@@ -33,10 +34,11 @@ Communication (owner rules, 2026-11-11 & 2026-11-17):
 - Decisions and orders come from the owner only.
 
 Hard rules:
-- **Cross-family review & protected tests:** The reviewer MUST come from a different model family than the builder (Codex family vs Gemini family). Protected tests (`tests/protected/**`) are also written by a model family other than the one that implements the card.
-- Nothing is merged without an `approve` from the reviewer and gates re-run by the Lead.
-- Low-risk cards get one reviewer. High-risk cards get the reviewer named in the card, plus a second one when the Lead sees new risk.
-- Free or external models (OpenCode free, Muse) never receive client or confidential data.
+- **Cross-family review & protected tests:** The reviewer MUST come from a different model family than the builder (Codex family vs Gemini 4 family). Protected tests (`tests/protected/**`) are also written by a model family other than the one that implements the card.
+- **3-family rule for `high`-risk cards:** `high`-risk cards require Builder family + cross-family Protected-Test/Primary Reviewer + Claude (`claude-sonnet-5-6` / `claude-opus-5-6`, within `<= 8%` fleet budget) as 3rd-family reviewer.
+- Nothing is merged without an `approve` from the required reviewer(s) and gates re-run by the Lead.
+- Low/medium-risk cards get one cross-family reviewer. High-risk cards get cross-family primary review plus Claude 3rd-family review (and serialized `instinct qa-audit` on critical logic slices).
+- External/emergency models (`OpenCode` break-glass only when `data_class === 'open'`, Muse) never receive client or confidential data.
 - Never read or edit `C:/Users/DownTown/.codex`.
 
 ## Lead pace rules (owner, 2026-11-15; apply in every milestone)
@@ -95,18 +97,23 @@ node scripts/check-evidence.mjs .factory/evidence/*/*.json
 
 ## Running builders and reviewers
 
-Codex (sole active model `gpt-6.1-sol` at Extra High effort: `delegate_task` `target.options: { reasoningEffort: "xhigh" }`; CLI builder: `-s workspace-write -m gpt-6.1-sol -c model_reasoning_effort="xhigh"`; CLI reviewer: `-s read-only -m gpt-6.1-sol -c model_reasoning_effort="xhigh"`):
+Codex (`~50%`, 5-account pool via `codex-delegate` `relay.mjs` or T3 `delegate_task`, models `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.1-sol` at `xhigh` effort on high/critical cards; cap `<= 5` concurrent workers host-wide):
 ```
-codex exec -s workspace-write -m gpt-6.1-sol -c model_reasoning_effort="xhigh" --skip-git-repo-check \
-  -c mcp_servers.playwright.enabled=false -c mcp_servers.headroom.enabled=false \
-  -c mcp_servers.serena.enabled=false -c mcp_servers.node_repl.enabled=false \
-  -c mcp_servers.figma-mcp-go.enabled=false -c mcp_servers.figma-console.enabled=false \
-  -o <out.md> - < <brief.md>
+node "C:/Users/DownTown/.claude/skills/codex-delegate/scripts/relay.mjs" --brief <brief.md> --cd <worktree> --model gpt-6.3-astra --effort xhigh
+# Read-only review: add --read-only
 ```
 
-Antigravity (builder: `--model gemini-3.8-flash-high`, no `--sandbox` on agy 1.5.5; reviewer: `--model gemini-3.8-flash-high --read-only`):
+Antigravity / Gemini 4 (`~42%`, 4 accounts `AGY_1..4`, models `gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-4-hydrogen` via T3 `delegate_task` or `agy-delegate`):
 ```
-node "C:/Users/DownTown/.claude/skills/agy-delegate/scripts/relay.mjs" --brief <brief.md> --cd <worktree> --model <model> --sandbox
+node "C:/Users/DownTown/.claude/skills/agy-delegate/scripts/relay.mjs" --brief <brief.md> --cd <worktree> --model gemini-4-hydrogen
+# Read-only review: add --read-only
+```
+
+Claude (`<= 8%` hard cap, `claudeAgent`: `claude-opus-5-6`, `claude-sonnet-5-6` — critical Brain decisions and 3rd-family review on `high`-risk cards ONLY, via T3 `delegate_task` `role: "review"`).
+
+Instinct QA (serialized max `1` host-wide, Read-Only QA Inspector on `127.0.0.1:8788`):
+```
+C:/Users/DownTown/.local/bin/instinct.cmd qa-audit <slice-or-file> --json <out.json> --lead-pack <tickets.md> --yes
 ```
 
 Antigravity limits (verified 2026-11-10):
