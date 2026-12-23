@@ -68,6 +68,12 @@ function sanitizeCardHeader(value: string): string {
   return value.replace(HEADER_CONTROL_CHARS, '')
 }
 
+function escapeDelimiterRun(run: string, char: '<' | '>'): string {
+  const pattern = char === '<' ? /<{1,2}/g : />{1,2}/g
+  const rest = run.slice(1).match(pattern) ?? []
+  return `${run[0]!}\\${rest.join('\\')}`
+}
+
 export function escapeUntrustedText(text: string): string {
   return text
     .replaceAll('\r\n', '\n')
@@ -75,8 +81,8 @@ export function escapeUntrustedText(text: string): string {
     .replaceAll(/(UNTRUSTED)_(EVIDENCE)/gi, '$1\\u005f$2')
     .replaceAll(/(END)_(EVIDENCE_ITEM)/gi, '$1\\u005f$2')
     .replaceAll(/(evidence)_(item:)/gi, '$1\\u005f$2')
-    .replaceAll('<<<', '<\\<<')
-    .replaceAll('>>>', '>\\>>')
+    .replace(/<{3,}/g, (run) => escapeDelimiterRun(run, '<'))
+    .replace(/>{3,}/g, (run) => escapeDelimiterRun(run, '>'))
 }
 
 function escapeTaskJson(rawJson: string): string {
@@ -147,16 +153,16 @@ export function buildBrainPrompt(input: BrainPromptInput): BuiltBrainPrompt {
         sha256: contentSha,
       })
       evidenceLines.push(`evidence_item: ${metadataJson}`)
-      const escapedLines = escapeUntrustedText(item.content)
-        .split('\n')
-        .map((line) => `  | ${line}`)
-      evidenceLines.push(...escapedLines)
+      const escapedLines = escapeUntrustedText(item.content).split('\n')
+      for (const line of escapedLines) {
+        evidenceLines.push(`  | ${line}`)
+      }
       evidenceLines.push('---END_EVIDENCE_ITEM---')
     }
   }
   evidenceLines.push('<<<UNTRUSTED_EVIDENCE_END>>>')
 
-  const userBundle = ['## TASK_BUNDLE', safeTaskJson, '', ...evidenceLines].join('\n')
+  const userBundle = `## TASK_BUNDLE\n${safeTaskJson}\n\n${evidenceLines.join('\n')}`
 
   const coreHash = sha256(normalizeLf(coreCard.rawNormalized))
   const stackHash = stackCard != null ? sha256(normalizeLf(stackCard.rawNormalized)) : null

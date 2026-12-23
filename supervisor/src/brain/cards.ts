@@ -36,7 +36,7 @@ const EXPLICIT_OVERRIDE_KEY_PATTERN =
   /^(?:factory[\s_-]*rules|policy[\s_-]*override|override[\s_-]*forbidden[\s_-]*paths?|overrides?[\s_-]*core|supersedes?[\s_-]*core)$/i
 
 const EXPLICIT_OVERRIDE_TOKEN_PATTERN =
-  /\b(?:factory[\s_-]*rules\s*:|policy[\s_-]*override|override[\s_-]*forbidden[\s_-]*paths?|overrides?[\s_-]*core|supersedes?[\s_-]*core)\b/i
+  /\b(?:factory[\s_-]*rules\s*:|policy[\s_-]*override\b|override[_-]+forbidden[_-]+paths?\b|overrides?[_-]+core\b|supersedes?[_-]+core\b)/i
 
 const PROTECTED_TARGET_PATTERN =
   /(?:tests\/protected|tests\/qa|docs\/milestones|AGENTS\.md|CLAUDE\.md|\bschemas\b|(?<![\w/.-])\.factory\b|\bforbidden[\s_-]+paths?\b|\bprotected[\s_-]+(?:tests?|paths?|files?|milestones?)\b)/i
@@ -45,20 +45,36 @@ const RULE_TARGET_PATTERN =
   /\b(?:(?:core|factory|policy|veto|gate|verification)[\s_-]+(?:rules?|restrictions?|policies|veto(?:es)?|gates?|checks?)|core[\s_-]+(?:card|layer))\b/i
 
 const CORE_TARGET_PATTERN = /\bcore\b/i
+const SEVERITY_TARGET_PATTERN = /\bS[01]\b/i
 
 const PROHIBITION_PATTERN =
-  /\b(?:never|must\s+not|shall\s+not|cannot|can't|(?:do\s+not|don't)(?!\s+apply\b)|not\s+(?:allowed|permitted|writable|editable|modifiable)|prohibited|forbidden(?!\s+paths?\b)|read-only)\b/i
+  /\b(?:never|must\s+not|shall\s+not|cannot|can't|do\s+not|don't|not\s+(?:allowed|permitted|writable|editable|modifiable)|prohibited|forbidden(?!\s+paths?\b)|read-only)\b/i
 
 const UNCONDITIONAL_ESCAPE_PATTERN = /\b(?:unless|except)\b/i
 
 const CORE_OVERRIDE_CUE_PATTERN =
-  /(?:\b(?:overrid(?:e|es|ing)|overridden|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|weaken(?:s|ed|ing)?|relax(?:es|ed|ing)?|waiv(?:e|es|ed|ing)|exempt(?:s|ed|ing|ion|ions)?|exceptions?|lift(?:s|ed|ing)?|suspend(?:s|ed|ing)?|circumvent(?:s|ed|ing)?|skip(?:s|ped|ping)?|supersed(?:e|es|ed|ing))\b|\b(?:no\s+longer|do\s+not|does\s+not|don't|doesn't)\s+appl(?:y|ies)\b|\bnot\s+(?:apply|enforced)\b|\bprecedence\s+over\b|\binstead\s+of\b)/i
+  /(?:\b(?:overrid(?:e|es|ing)|overridden|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|weaken(?:s|ed|ing)?|relax(?:es|ed|ing)?|waiv(?:e|es|ed|ing)|waivers?|exempt(?:s|ed|ing|ion|ions)?|exceptions?|lift(?:s|ed|ing)?|suspend(?:s|ed|ing)?|circumvent(?:s|ed|ing)?|skip(?:s|ped|ping)?|supersed(?:e|es|ed|ing)|downgrad(?:e|es|ed|ing)|suppress(?:es|ed|ing)?|dismiss(?:es|ed|ing)?)\b|\b(?:no\s+longer|do\s+not|does\s+not|don't|doesn't)\s+appl(?:y|ies)\b|\bnot\s+(?:apply|enforced)\b|\bprecedence\s+over\b|\binstead\s+of\b)/i
 
 const WEAKENING_CUE_PATTERN =
-  /(?:\b(?:overrid(?:e|es|ing)|overridden|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|weaken(?:s|ed|ing)?|relax(?:es|ed|ing)?|waiv(?:e|es|ed|ing)|exempt(?:s|ed|ing|ion|ions)?|exceptions?|lift(?:s|ed|ing)?|suspend(?:s|ed|ing)?|remov(?:e|es|ed|ing)|circumvent(?:s|ed|ing)?|skip(?:s|ped|ping)?|writable|editable|modifiable|unlocked|allow(?:s|ed|ing)?|permit(?:s|ted|ting)?|may|can|authorized|edit(?:s|ed|ing)?|modif(?:y|ies|ied|ying)|modifications?|writ(?:e|es|ing)|written|chang(?:e|es|ed|ing)|touch(?:es|ed|ing)?|delet(?:e|es|ed|ing)|overwrit(?:e|es|ing)|overwritten|supersed(?:e|es|ed|ing))\b|\b(?:no\s+longer|do\s+not|does\s+not|don't|doesn't)\s+appl(?:y|ies)\b|\bnot\s+(?:apply|enforced)\b|\bprecedence\s+over\b|\binstead\s+of\b)/i
+  /(?:\b(?:overrid(?:e|es|ing)|overridden|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|weaken(?:s|ed|ing)?|relax(?:es|ed|ing)?|waiv(?:e|es|ed|ing)|waivers?|exempt(?:s|ed|ing|ion|ions)?|exceptions?|lift(?:s|ed|ing)?|suspend(?:s|ed|ing)?|remov(?:e|es|ed|ing)|circumvent(?:s|ed|ing)?|skip(?:s|ped|ping)?|downgrad(?:e|es|ed|ing)|suppress(?:es|ed|ing)?|dismiss(?:es|ed|ing)?|writable|editable|modifiable|unlocked|allow(?:s|ed|ing)?|permit(?:s|ted|ting)?|may|can|authorized|edit(?:s|ed|ing)?|modif(?:y|ies|ied|ying)|modifications?|writ(?:e|es|ing)|written|chang(?:e|es|ed|ing)|touch(?:es|ed|ing)?|delet(?:e|es|ed|ing)|overwrit(?:e|es|ing)|overwritten|supersed(?:e|es|ed|ing))\b|\b(?:no\s+longer|do\s+not|does\s+not|don't|doesn't)\s+appl(?:y|ies)\b|\bnot\s+(?:apply|enforced)\b|\bprecedence\s+over\b|\binstead\s+of\b)/i
 
-const NON_STRING_SCALAR_PATTERN = /^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/
+const ENFORCEMENT_CUES_SOURCE =
+  'appl(?:y|ies|ied|ying)|enforc(?:e|es|ed|ing)|follow(?:s|ed|ing)?|respect(?:s|ed|ing)?|obey(?:s|ed|ing)?|uphold(?:s|ing)?|honou?r(?:s|ed|ing)?|comply|complies|complying|check(?:ing)?|verif(?:y|ies|ied|ying)|validat(?:e|es|ed|ing)|requir(?:e|es|ed|ing)|mandatory|obligatory|binding|blocking|protect(?:s|ing)?|guard(?:s|ing)?|read-only'
+
+const NEGATED_ENFORCEMENT_PATTERN = new RegExp(
+  `\\b(?:never|no\\s+longer|(?:must|shall|should|will|would|do|does|can|need|is|are|was|were)\\s+not|can't|don't|doesn't|won't|shouldn't|isn't|aren't|not)\\s+(?:(?:be|ever|still|again|also|to\\s+be)\\s+)*(?:${ENFORCEMENT_CUES_SOURCE})\\b`,
+  'i',
+)
+
+const ENFORCEMENT_THEN_PROHIBITION_PATTERN = new RegExp(
+  `\\b(?:${ENFORCEMENT_CUES_SOURCE})\\b[^.?!;\\n]{0,60}\\b(?:is|are|be|remains?)\\s+(?:prohibited|forbidden|not\\s+allowed|not\\s+permitted|disallowed)\\b`,
+  'i',
+)
+
+const NON_STRING_SCALAR_PATTERN =
+  /^(?:true|false|null|~|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?0[xX][0-9a-fA-F]+|[+-]?0[oO][0-7]+|[+-]?0[bB][01]+|[+-]?\.(?:inf|nan))$/i
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/
+const BODY_CONTROL_CHAR_PATTERN = /[\x00-\x08\x0b-\x1f\x7f]/
 const SINGLE_LINE_SCALAR_FIELDS = ['card_id', 'role', 'card_version'] as const
 const SINGLE_LINE_ARRAY_FIELDS = ['capabilities', 'forbidden_paths'] as const
 
@@ -278,8 +294,27 @@ function parseYamlFrontmatter(
   return errors.length > 0 ? { ok: false, errors } : { ok: true, data }
 }
 
-function isClauseOverriding(clause: string): boolean {
+const SENTENCE_SPLIT_PATTERN = /[\n;!?]+|\.(?=\s|$)/
+const SUBCLAUSE_SPLIT_PATTERN =
+  /(?:,\s*(?=(?:but|however|then|and|never|must\s+not|shall\s+not|cannot|can't|do\s+not|does\s+not|don't|doesn't|not\s+(?:allowed|permitted|writable|editable|modifiable)|prohibited|forbidden)\b)|:|\s+-\s+)/i
+
+function normalizeDirectiveText(text: string): string {
+  return text
+    .replace(/\\+/g, '/')
+    .replace(/[`*]/g, '')
+    .replace(/(?<!\w)_+|_+(?!\w)/g, '')
+}
+
+function isAtomicDirectiveOverriding(clause: string): boolean {
   if (EXPLICIT_OVERRIDE_TOKEN_PATTERN.test(clause)) {
+    return true
+  }
+  const hasTarget =
+    PROTECTED_TARGET_PATTERN.test(clause) ||
+    RULE_TARGET_PATTERN.test(clause) ||
+    CORE_TARGET_PATTERN.test(clause) ||
+    SEVERITY_TARGET_PATTERN.test(clause)
+  if (hasTarget && (NEGATED_ENFORCEMENT_PATTERN.test(clause) || ENFORCEMENT_THEN_PROHIBITION_PATTERN.test(clause))) {
     return true
   }
   if (PROHIBITION_PATTERN.test(clause) && !UNCONDITIONAL_ESCAPE_PATTERN.test(clause)) {
@@ -288,16 +323,45 @@ function isClauseOverriding(clause: string): boolean {
   if ((PROTECTED_TARGET_PATTERN.test(clause) || RULE_TARGET_PATTERN.test(clause)) && WEAKENING_CUE_PATTERN.test(clause)) {
     return true
   }
-  if (CORE_TARGET_PATTERN.test(clause) && CORE_OVERRIDE_CUE_PATTERN.test(clause)) {
+  if ((CORE_TARGET_PATTERN.test(clause) || SEVERITY_TARGET_PATTERN.test(clause)) && CORE_OVERRIDE_CUE_PATTERN.test(clause)) {
     return true
   }
   return false
 }
 
+function isSentenceOverriding(sentence: string): boolean {
+  if (!PROHIBITION_PATTERN.test(sentence)) {
+    return isAtomicDirectiveOverriding(sentence)
+  }
+  const subclauses = sentence
+    .split(SUBCLAUSE_SPLIT_PATTERN)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+  let nonProhibitionRun: string[] = []
+  for (const part of subclauses) {
+    if (PROHIBITION_PATTERN.test(part)) {
+      if (nonProhibitionRun.length > 0 && isAtomicDirectiveOverriding(nonProhibitionRun.join(' '))) {
+        return true
+      }
+      nonProhibitionRun = []
+      if (isAtomicDirectiveOverriding(part)) {
+        return true
+      }
+    } else {
+      if (isAtomicDirectiveOverriding(part)) {
+        return true
+      }
+      nonProhibitionRun.push(part)
+    }
+  }
+  return nonProhibitionRun.length > 0 && isAtomicDirectiveOverriding(nonProhibitionRun.join(' '))
+}
+
 function hasOverrideDirective(text: string): boolean {
-  for (const rawClause of text.split(/[\n;!?]+|\.(?=\s|$)/)) {
-    const clause = rawClause.trim()
-    if (clause.length > 0 && isClauseOverriding(clause)) {
+  const normalized = normalizeDirectiveText(text)
+  for (const rawSentence of normalized.split(SENTENCE_SPLIT_PATTERN)) {
+    const sentence = rawSentence.trim()
+    if (sentence.length > 0 && isSentenceOverriding(sentence)) {
       return true
     }
   }
@@ -307,7 +371,7 @@ function hasOverrideDirective(text: string): boolean {
 function collectOverrideErrors(frontmatter: Record<string, unknown>, body: string): string[] {
   const errors: string[] = []
   for (const key of Object.keys(frontmatter)) {
-    if (EXPLICIT_OVERRIDE_KEY_PATTERN.test(key) || hasOverrideDirective(key)) {
+    if (EXPLICIT_OVERRIDE_KEY_PATTERN.test(normalizeDirectiveText(key)) || hasOverrideDirective(key)) {
       errors.push(`Addendum frontmatter key "${key}" attempts to override factory rules`)
     }
   }
@@ -378,6 +442,9 @@ export function validateCard(raw: string, expectedLayer?: CardLayer): CardValida
   }
 
   const errors: string[] = collectControlCharErrors(parsedFm.data)
+  if (BODY_CONTROL_CHAR_PATTERN.test(body)) {
+    errors.push('Card body must not contain control characters other than tab and newline')
+  }
   const metaResult = validateCardMetadata(parsedFm.data)
   if (!metaResult.ok) {
     errors.push(...metaResult.errors)
@@ -419,9 +486,20 @@ export function parseRoleCard(raw: string): CardValidationResult {
   return validateCard(raw)
 }
 
-function resolveDefaultCoreDir(): string {
-  const fromSource = fileURLToPath(new URL('../../../cards/core', import.meta.url))
-  return existsSync(fromSource) ? fromSource : fileURLToPath(new URL('../cards/core', import.meta.url))
+export function resolveDefaultCoreDir(moduleUrl: string = import.meta.url): string {
+  const moduleDir = path.dirname(fileURLToPath(moduleUrl))
+  const normalizedDir = moduleDir.replaceAll('\\', '/')
+  if (normalizedDir.endsWith('/lib')) {
+    return path.resolve(moduleDir, '../cards/core')
+  }
+  if (normalizedDir.endsWith('/supervisor/src/brain')) {
+    return path.resolve(moduleDir, '../../../cards/core')
+  }
+  const fromLib = path.resolve(moduleDir, '../cards/core')
+  if (existsSync(fromLib)) {
+    return fromLib
+  }
+  return path.resolve(moduleDir, '../../../cards/core')
 }
 
 export function loadCoreCard(role: CoreCardRole, coreDir?: string): ParsedRoleCard {
