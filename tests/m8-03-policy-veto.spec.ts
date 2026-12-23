@@ -277,11 +277,22 @@ describe('M8-03 policy boundary coverage', () => {
     })
   })
 
-  it('uses output risk before context risk and requires explicit Lead review for high risk', () => {
+  it('requires explicit Lead review for approval when either risk is high', () => {
     for (const risk of ['low', 'medium'] as const) {
       expect(evaluatePolicyVetoes('arbitrate', output('arbitrate', { risk }), { risk: 'high' }))
+        .toEqual(denied('high-risk-without-lead-review'))
+      expect(evaluatePolicyVetoes('arbitrate', output('arbitrate', {
+        risk, lead_reviewed: true,
+      }), { risk: 'high' })).toEqual(allowed)
+      expect(evaluatePolicyVetoes('arbitrate', output('arbitrate', { risk }), { risk: 'medium' }))
         .toEqual(allowed)
     }
+    expect(evaluatePolicyVetoes('arbitrate', output('arbitrate', {
+      risk: 'low', lead_reviewed: false,
+    }), { risk: 'high' })).toEqual(denied('high-risk-without-lead-review'))
+    expect(evaluatePolicyVetoes('arbitrate', output('arbitrate', {
+      ruling: 'request_changes', risk: 'high',
+    }), { risk: 'high' })).toEqual(allowed)
     expect(evaluatePolicyVetoes('arbitrate', output('arbitrate'))).toEqual(allowed)
     expect(evaluatePolicyVetoes('arbitrate', output('arbitrate', { risk: 'high' }), { risk: 'low' }))
       .toEqual(denied('high-risk-without-lead-review'))
@@ -310,15 +321,25 @@ describe('M8-03 policy boundary coverage', () => {
     })
   })
 
-  it('uses explicit zero counts before context and combines missing evidence independently', () => {
+  it('blocks completion when either source reports open S0/S1 issues', () => {
     expect(evaluatePolicyVetoes('milestone-review', output('milestone-review'))).toEqual(allowed)
     for (const count of [0, -1]) {
       expect(evaluatePolicyVetoes('milestone-review', output('milestone-review', {
         open_s0_s1_count: count,
-      }), { openS0S1Count: 1 })).toEqual(allowed)
+      }), { openS0S1Count: 1 })).toEqual(denied('complete-with-open-s0-s1'))
+      expect(evaluatePolicyVetoes('milestone-review', output('milestone-review', {
+        open_s0_s1_count: count,
+      }), { openS0S1Count: 0 })).toEqual(allowed)
     }
+    expect(evaluatePolicyVetoes('milestone-review', output('milestone-review'), { openS0S1Count: 1 }))
+      .toEqual(denied('complete-with-open-s0-s1'))
+    expect(evaluatePolicyVetoes('milestone-review', output('milestone-review', { open_s0_s1_count: 1 })))
+      .toEqual(denied('complete-with-open-s0-s1'))
     expect(evaluatePolicyVetoes('milestone-review', output('milestone-review'), { openS0S1Count: 0 }))
       .toEqual(allowed)
+  })
+
+  it('combines missing evidence independently and permits incomplete milestones', () => {
     expect(evaluatePolicyVetoes('milestone-review', output('milestone-review', {
       missing_evidence: [],
     }), { missingEvidence: ['test log'] })).toEqual(denied('complete-with-missing-evidence'))
