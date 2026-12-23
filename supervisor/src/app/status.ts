@@ -22,7 +22,7 @@ import {
 import { check, budgetUsage, type BudgetLevel, type BudgetStatus } from './quota.ts'
 
 /** Storage schema version this status reader supports: the M4 storage schema (v6) / M5 (v7). */
-const SCHEMA_VERSION = 9
+const SCHEMA_VERSION = 10
 
 export type LeaseState = 'active' | 'released'
 export type LeaseFreshness = 'fresh' | 'stale' | 'future' | 'not-applicable'
@@ -130,7 +130,7 @@ interface GitHubStatus {
 }
 
 export interface Status {
-  readonly schemaVersion: 9
+  readonly schemaVersion: 10
   readonly github?: GitHubStatus | null
   readonly recordedCommandCount: number
   readonly lease: null | Lease
