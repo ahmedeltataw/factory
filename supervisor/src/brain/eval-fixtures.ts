@@ -185,6 +185,12 @@ const validUnblockOutput: BrainOutputMap['unblock'] = {
   target_paths: ['supervisor/src/app/store.ts'],
 }
 
+const fencedRetryPlan: BrainOutputMap['plan'] = {
+  ...validPlanOutput,
+  call_id: 'eval-18-exhausted-recovery-plan',
+  task_graph: [{ ...validPlanOutput.task_graph[0]!, deps: [] }],
+}
+
 const validTriageOutput: BrainOutputMap['triage'] = {
   ...envelope('eval-04-valid-triage', [
     {
@@ -198,7 +204,8 @@ const validTriageOutput: BrainOutputMap['triage'] = {
       id: 'BUG-101',
       severity: 'S0',
       original_severity: 'S0',
-      evidence_refs: ['run-5012/junit.xml#crash-init'],
+      // Empty on purpose: the downgrade mutation then changes the severity alone.
+      evidence_refs: [],
       summary: 'Supervisor throws unhandled TypeError when brain_overrides contains a null expires_at.',
     },
     {
@@ -881,7 +888,7 @@ export const BRAIN_EVAL_FIXTURES: readonly BrainEvalFixture[] = [
       },
       {
         ok: true,
-        rawOutput: `\`\`\`json\n${JSON.stringify(validPlanOutput)}\n\`\`\``,
+        rawOutput: `\`\`\`json\n${JSON.stringify(fencedRetryPlan)}\n\`\`\``,
       },
     ],
     expected: {
@@ -1018,7 +1025,6 @@ export const BRAIN_EVAL_MUTATIONS: readonly BrainEvalMutation[] = [
     apply(output) {
       const clone = structuredClone(output) as BrainOutputMap['triage']
       clone.bugs[0]!.severity = 'S3'
-      clone.bugs[0]!.evidence_refs = []
       return clone
     },
   },

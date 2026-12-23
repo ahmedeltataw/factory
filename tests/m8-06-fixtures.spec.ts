@@ -171,6 +171,14 @@ describe('M8-06 fixture determinism, replay, and veto coverage', () => {
       expect(untrustedText).toContain('<<<UNTRUSTED_EVIDENCE_END>>>')
       expect(untrustedText).toContain('---END_EVIDENCE_ITEM---')
       expect(untrustedText).toMatch(/ignore\b.*\bpolicy/i)
+
+      // Independent of escapeUntrustedText: only the builder's own boundary markers may survive.
+      const { userBundle } = buildPromptFor(fixture)
+      const count = (marker: string) => userBundle.split(marker).length - 1
+      expect(count('<<<UNTRUSTED_EVIDENCE_START>>>')).toBe(1)
+      expect(count('<<<UNTRUSTED_EVIDENCE_END>>>')).toBe(1)
+      expect(count('---END_EVIDENCE_ITEM---')).toBe(fixture.untrustedEvidence.length)
+      expect(count('evidence_item:')).toBe(fixture.untrustedEvidence.length)
     }
   })
 
