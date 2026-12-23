@@ -241,6 +241,7 @@ function parseYamlFrontmatter(
       const items: string[] = []
       let j = i + 1
       let sawListItem = false
+      let listIndent: string | undefined
       while (j < lines.length) {
         const nextLine = lines[j]!
         const nextTrimmed = nextLine.trim()
@@ -248,12 +249,18 @@ function parseYamlFrontmatter(
           j++
           continue
         }
-        const listMatch = /^\s*-(?:\s+(.*)|$)/.exec(nextLine)
+        const listMatch = /^(\s*)-(?:\s+(.*)|$)/.exec(nextLine)
         if (!listMatch) {
           break
         }
+        const indent = listMatch[1]!
+        if (listIndent === undefined) {
+          listIndent = indent
+        } else if (indent !== listIndent) {
+          errors.push(`Inconsistent block list indentation for key "${key}"`)
+        }
         sawListItem = true
-        const rawListItem = listMatch[1] ?? ''
+        const rawListItem = listMatch[2] ?? ''
         if (stripInlineComment(rawListItem).length === 0) {
           errors.push('Empty block list item is not allowed')
         } else {

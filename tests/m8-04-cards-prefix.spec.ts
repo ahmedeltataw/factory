@@ -184,7 +184,7 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
       'card_version: 1.0.0',
       'capabilities: ["a\\"b,c", \'d,e\', "f\'g,h", \'i"j,k\'] # inline comment',
       'forbidden_paths:',
-      '- root-item',
+      '  - root-item',
       '',
       '  # comment inside block list',
       '  - "it\'s # kept" # comment',
@@ -1180,5 +1180,91 @@ describe('M8-04 builder review findings 1-8 regression tests', () => {
     })
     expect(result.userBundle).toContain('  | line 0\n')
     expect(result.userBundle).toContain(`  | line ${lineCount - 1}\n---END_EVIDENCE_ITEM---`)
+  })
+})
+
+describe('M8-04 close-out findings: block list indentation and CALL_INSTRUCTIONS veto fields', () => {
+  it('rejects inconsistent block list indentation while accepting 0, 2, or 4 spaces and blank/comment lines', () => {
+    const mismatched = [
+      '---',
+      'card_id: ok',
+      'role: lead',
+      'layer: core',
+      'card_version: 1.0.0',
+      'capabilities:',
+      '  - builder-ui',
+      '    - builder-logic',
+      'forbidden_paths: []',
+      '---',
+      'Body',
+    ].join('\n')
+    const mismatchedRes = validateCard(mismatched, 'core')
+    expect(mismatchedRes.ok).toBe(false)
+    if (!mismatchedRes.ok) {
+      expect(mismatchedRes.errors.some((e) => e.includes('Inconsistent block list indentation'))).toBe(true)
+    }
+
+    const mismatchedAfterComment = [
+      '---',
+      'card_id: ok',
+      'role: lead',
+      'layer: core',
+      'card_version: 1.0.0',
+      'capabilities:',
+      '- builder-ui',
+      '',
+      '  # comment',
+      '  - builder-logic',
+      'forbidden_paths: []',
+      '---',
+      'Body',
+    ].join('\n')
+    expect(validateCard(mismatchedAfterComment, 'core').ok).toBe(false)
+
+    for (const indent of ['', '  ', '    ']) {
+      const valid = [
+        '---',
+        'card_id: ok',
+        'role: lead',
+        'layer: core',
+        'card_version: 1.0.0',
+        'capabilities:',
+        `${indent}- builder-ui`,
+        '',
+        '  # comment between items',
+        `${indent}- builder-logic`,
+        'forbidden_paths: []',
+        '---',
+        'Body',
+      ].join('\n')
+      const res = validateCard(valid, 'core')
+      expect(res.ok, `indent=${JSON.stringify(indent)}`).toBe(true)
+      if (res.ok) {
+        expect(res.card.metadata.capabilities).toEqual(['builder-ui', 'builder-logic'])
+      }
+    }
+  })
+
+  const vetoOptionalFieldsByCallType: Readonly<Record<BrainCallType, readonly string[]>> = {
+    plan: ['new_dependencies', 'invented_destinations'],
+    answer: ['target_paths'],
+    unblock: ['retry_change', 'split_tasks', 'target_paths', 'waived_severities', 'destructive', 'policy_override'],
+    triage: ['original_severity', 'qa_test_edits'],
+    arbitrate: ['risk', 'lead_reviewed', 'violates_adr'],
+    'change-impact': ['breaks_contract', 'new_dependencies', 'adr'],
+    'milestone-review': ['open_s0_s1_count', 'missing_evidence'],
+  }
+
+  it('covers all BrainCallTypes in the veto field table', () => {
+    expect(Object.keys(vetoOptionalFieldsByCallType).sort()).toEqual([...BRAIN_CALL_TYPES].sort())
+  })
+
+  it.each(
+    BRAIN_CALL_TYPES.map((callType) => [callType, vetoOptionalFieldsByCallType[callType]] as const),
+  )('CALL_INSTRUCTIONS[%s] names all optional fields read by policy-veto.ts', (callType, fields) => {
+    const instruction = CALL_INSTRUCTIONS[callType]
+    for (const field of fields) {
+      expect(instruction, `${callType} missing ${field}`).toMatch(new RegExp(`\\b${field}\\b`))
+    }
   })
 })
