@@ -8,6 +8,7 @@ import { readStatus, formatStatus, type Status } from '../app/status.ts'
 import { DEFAULT_STALE_AFTER_MS } from '../app/supervisor-lease.ts'
 import { parseScope } from '../core/scope.ts'
 import { PHASES, parseDeps, type PhaseName } from '../core/graph.ts'
+import { sanitizeLine } from '../sources/github/event.ts'
 
 interface ParsedArgs {
   readonly stateDir: string
@@ -302,6 +303,8 @@ async function runLimitsQuotaBudget(argv: readonly string[]): Promise<number> {
 
 async function runBrain(argv: readonly string[]): Promise<number> {
   const action = argv[1]
+  // Diagnostics echo file content and model output: keep terminal controls out of them.
+  const detail = (error: unknown): string => sanitizeLine(error instanceof Error ? error.message : String(error))
   const brainUsage = (): number => {
     process.stderr.write('خطأ في الوسائط: factory brain <validate|prompt|override>\n')
     return 2
@@ -349,18 +352,18 @@ async function runBrain(argv: readonly string[]): Promise<number> {
     try {
       raw = readFileSync(filePath, 'utf8')
     } catch (error) {
-      return reject(`تعذرت قراءة الملف: ${error instanceof Error ? error.message : String(error)}`, ['unreadable-file'])
+      return reject(`تعذرت قراءة الملف: ${detail(error)}`, ['unreadable-file'])
     }
     let parsed: unknown
     try {
       parsed = JSON.parse(raw)
     } catch (error) {
-      return reject(`تنسيق JSON غير صالح: ${error instanceof Error ? error.message : String(error)}`, ['malformed-json'])
+      return reject(`تنسيق JSON غير صالح: ${detail(error)}`, ['malformed-json'])
     }
     const typedCall = callType as import('../brain/schemas.ts').BrainCallType
     const validation = validateBrainOutput(typedCall, parsed)
     if (!validation.ok) {
-      return reject(`فشل التحقق من مخطط المخرجات: ${validation.errors.join('; ')}`, validation.errors)
+      return reject(`فشل التحقق من مخطط المخرجات: ${validation.errors.map(sanitizeLine).join('; ')}`, validation.errors)
     }
     const veto = evaluatePolicyVetoes(typedCall, validation.data)
     if (json) {
@@ -392,7 +395,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
       const role = cardRole as import('../brain/cards.ts').CoreCardRole
       coreCard = loadCoreCard(role)
     } catch (error) {
-      process.stderr.write(`تعذر تحميل بطاقة الدور: ${error instanceof Error ? error.message : String(error)}\n`)
+      process.stderr.write(`تعذر تحميل بطاقة الدور: ${detail(error)}\n`)
       return 1
     }
 
@@ -406,12 +409,12 @@ async function runBrain(argv: readonly string[]): Promise<number> {
       try {
         raw = readFileSync(filePath, 'utf8')
       } catch (error) {
-        process.stderr.write(`تعذرت قراءة بطاقة الطبقة: ${error instanceof Error ? error.message : String(error)}\n`)
+        process.stderr.write(`تعذرت قراءة بطاقة الطبقة: ${detail(error)}\n`)
         return { ok: false }
       }
       const validated = validateCard(raw, layer)
       if (!validated.ok) {
-        process.stderr.write(`بطاقة الطبقة غير صالحة: ${validated.errors.join('; ')}\n`)
+        process.stderr.write(`بطاقة الطبقة غير صالحة: ${validated.errors.map(sanitizeLine).join('; ')}\n`)
         return { ok: false }
       }
       return { ok: true, card: validated.card }
@@ -429,14 +432,14 @@ async function runBrain(argv: readonly string[]): Promise<number> {
       try {
         raw = readFileSync(values['--bundle']!, 'utf8')
       } catch (error) {
-        process.stderr.write(`تعذرت قراءة ملف الحزمة: ${error instanceof Error ? error.message : String(error)}\n`)
+        process.stderr.write(`تعذرت قراءة ملف الحزمة: ${detail(error)}\n`)
         return 1
       }
       let parsed: unknown
       try {
         parsed = JSON.parse(raw)
       } catch (error) {
-        process.stderr.write(`تنسيق JSON غير صالح في ملف الحزمة: ${error instanceof Error ? error.message : String(error)}\n`)
+        process.stderr.write(`تنسيق JSON غير صالح في ملف الحزمة: ${detail(error)}\n`)
         return 1
       }
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)
@@ -480,7 +483,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
         untrustedEvidence,
       })
     } catch (error) {
-      process.stderr.write(`تعذر بناء الطلب: ${error instanceof Error ? error.message : String(error)}\n`)
+      process.stderr.write(`تعذر بناء الطلب: ${detail(error)}\n`)
       return 1
     }
     if (json) {
@@ -495,7 +498,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
           built.systemPrefix,
           '---',
           built.userBundle,
-        ].join('\n') + '\n',
+        ].join('\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '') + '\n',
       )
     }
     return 0
@@ -553,7 +556,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
       db.close()
     }
   } catch (error) {
-    process.stderr.write(`تعذر تنفيذ الأمر: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.stderr.write(`تعذر تنفيذ الأمر: ${detail(error)}\n`)
     return 1
   }
 }

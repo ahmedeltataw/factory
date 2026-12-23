@@ -215,6 +215,33 @@ describe('M8-07 CLI pure and override validation', () => {
     expect(existsSync(join(emptyDir, 'state.sqlite'))).toBe(false)
   })
 
+  it('CHK-M8-07-b: diagnostics and text output never echo terminal controls from input files', () => {
+    const controls = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202e]/
+    const file = join(emptyDir, 'controls.json')
+    const args = {
+      validate: ['brain', 'validate', '--type', 'plan', '--file', file],
+      prompt: ['brain', 'prompt', '--type', 'plan', '--card', 'lead', '--bundle', file],
+    }
+    for (const [content, kinds] of [
+      [JSON.stringify({ '\u001b[2J\nFAKE': true }), ['validate']],
+      ['\u001b[2J\nFAKE', ['validate', 'prompt']],
+    ] as const) {
+      writeFileSync(file, content)
+      for (const kind of kinds) {
+        const res = runCli(emptyDir, ...args[kind])
+        expect(res.status).toBe(1)
+        expect(res.stderr).not.toMatch(controls)
+        expect(res.stderr.trimEnd().split('\n')).toHaveLength(1)
+      }
+    }
+    writeFileSync(file, JSON.stringify({
+      taskBundle: {}, untrustedEvidence: [{ id: 'e', source: 's', trust: 'untrusted', content: 'a\u001b[2Jb\u202ec' }],
+    }))
+    const shown = runCli(emptyDir, ...args.prompt)
+    expect(shown.status, shown.stderr).toBe(0)
+    expect(shown.stdout).not.toMatch(controls)
+  })
+
   it.each([['missing', undefined, 'unreadable-file'], ['malformed', '{bad', 'malformed-json']])(
     'CHK-M8-07-b: brain validate --json reports a %s file as JSON', (name, content, code) => {
       const file = join(emptyDir, `${name}-input.json`)
