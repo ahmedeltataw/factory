@@ -5,6 +5,8 @@ import type { SupervisorLeaseHandle } from './supervisor-lease.ts'
 import { parseScope } from '../core/scope.ts'
 import { PHASES, parseDeps, phaseOrd, type PhaseName } from '../core/graph.ts'
 import { sanitizeLine } from '../sources/github/event.ts'
+import { BRAIN_CALL_TYPES } from '../brain/schemas.ts'
+import { isValidIsoTimestamp, parseBrainOverrideScope } from './commands.ts'
 
 interface PendingCommand { id: string; project_id: string; kind: string; payload_json: string; created_at: string }
 
@@ -108,6 +110,61 @@ function applyLimitsQuotaBudget(db: DatabaseSync, command: PendingCommand, objec
   return null
 }
 
+function applyBrainCommand(db: DatabaseSync, command: PendingCommand, object: Record<string, unknown>, now: string): string | null {
+  if (command.kind === 'brain.override') {
+    if (typeof object.author !== 'string' || !object.author.trim() || !object.author.isWellFormed()) return 'missing-author'
+    if (typeof object.reason !== 'string' || !object.reason.trim() || !object.reason.isWellFormed()) return 'missing-reason'
+    const scope = parseBrainOverrideScope(object.scope)
+    if (!scope.ok) return 'invalid-scope'
+    let callId: string | null = null
+    if (object.callId !== undefined && object.callId !== null) {
+      if (typeof object.callId !== 'string' || !object.callId.trim() || !object.callId.isWellFormed()) return 'unknown-call-id'
+      if (!db.prepare('SELECT 1 FROM brain_calls WHERE call_id = ? AND project_id = ?').get(object.callId, command.project_id)) {
+        return 'unknown-call-id'
+      }
+      callId = object.callId
+    }
+    let expiresAt: string | null = null
+    if (object.expiresAt !== undefined && object.expiresAt !== null) {
+      if (!isValidIsoTimestamp(object.expiresAt)) return 'invalid-expiry'
+      expiresAt = object.expiresAt
+    }
+    let followupAdr: string | null = null
+    if (object.followupAdr !== undefined && object.followupAdr !== null) {
+      if (typeof object.followupAdr !== 'string' || !object.followupAdr.trim() || !object.followupAdr.isWellFormed()) {
+        return 'invalid command or payload'
+      }
+      followupAdr = object.followupAdr.trim()
+    }
+    db.prepare(
+      'INSERT INTO brain_overrides (id, project_id, call_id, author, reason, scope_json, expires_at, followup_adr, created_by_command, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(command.id, command.project_id, callId, object.author.trim(), object.reason.trim(), JSON.stringify(scope.scope), expiresAt, followupAdr, command.id, now)
+    return null
+  }
+  if (typeof object.callType !== 'string' || !(BRAIN_CALL_TYPES as readonly string[]).includes(object.callType)) {
+    return 'unknown-call-type'
+  }
+  if (typeof object.idempotencyKey !== 'string' || !object.idempotencyKey.trim() || !object.idempotencyKey.isWellFormed()) {
+    return 'missing-key'
+  }
+  if (typeof object.triggerKind !== 'string' || !object.triggerKind.trim() || !object.triggerKind.isWellFormed()) {
+    return 'missing-trigger'
+  }
+  if (object.taskId !== undefined && object.taskId !== null) {
+    if (typeof object.taskId !== 'string' || !object.taskId.trim() || !object.taskId.isWellFormed()) return 'unknown-task'
+    if (!db.prepare('SELECT 1 FROM tasks WHERE id = ? AND project_id = ?').get(object.taskId, command.project_id)) {
+      return 'unknown-task'
+    }
+  }
+  if (typeof object.bundleJson !== 'string' || !object.bundleJson.isWellFormed()) return 'invalid-bundle'
+  try {
+    JSON.parse(object.bundleJson)
+  } catch {
+    return 'invalid-bundle'
+  }
+  return null
+}
+
 export function applyPendingCommands(db: DatabaseSync, handle: SupervisorLeaseHandle): void {
   while (true) {
     const processed = fencedWrite(db, handle, () => {
@@ -121,6 +178,8 @@ export function applyPendingCommands(db: DatabaseSync, handle: SupervisorLeaseHa
       const object = payload !== null && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : {}
       if (['limits.set', 'limits.clear', 'quota.set', 'quota.clear', 'budget.set', 'budget.clear'].includes(command.kind)) {
         reason = applyLimitsQuotaBudget(db, command, object, now)
+      } else if (command.kind === 'brain.override' || command.kind === 'brain.request') {
+        reason = applyBrainCommand(db, command, object, now)
       } else if (command.kind === 'task.create') {
         const legacy = Object.keys(object).every((key) => key === 'title' || key === 'provider') && Object.hasOwn(object, 'title')
         reason = createTask(db, {

@@ -20,9 +20,46 @@ import {
   type PhaseInfo,
 } from '../core/graph.ts'
 import { check, budgetUsage, type BudgetLevel, type BudgetStatus } from './quota.ts'
+import { BRAIN_CALL_TYPES, type BrainCallType } from '../brain/schemas.ts'
 
-/** Storage schema version this status reader supports: the M4 storage schema (v6) / M5 (v7). */
+/** Storage schema version this status reader supports: the M8 storage schema (v10). */
 const SCHEMA_VERSION = 10
+
+const BRAIN_CALL_STATUSES = [
+  'pending',
+  'ok',
+  'insufficient_evidence',
+  'escalated',
+  'vetoed',
+  'failed',
+] as const
+
+export type BrainCallStatus = (typeof BRAIN_CALL_STATUSES)[number]
+
+export interface BrainRecentCall {
+  readonly callId: string
+  readonly projectId: string
+  readonly callType: BrainCallType
+  readonly status: BrainCallStatus
+  readonly escalationReason: string | null
+  readonly startedAt: string
+  readonly endedAt: string | null
+  readonly attempts: number
+}
+
+export interface BrainStatus {
+  readonly totalCalls: number
+  readonly byStatus: Readonly<Record<BrainCallStatus, number>>
+  readonly byType: Readonly<Record<BrainCallType, number>>
+  readonly invalidOutputCount: number
+  readonly invalidOutputRate: number
+  readonly repairSuccessCount: number
+  readonly crossFamilyRetryCount: number
+  readonly vetoedCount: number
+  readonly escalatedCount: number
+  readonly overrideCount: number
+  readonly recent: readonly BrainRecentCall[]
+}
 
 export type LeaseState = 'active' | 'released'
 export type LeaseFreshness = 'fresh' | 'stale' | 'future' | 'not-applicable'
@@ -160,6 +197,7 @@ export interface Status {
     }[]
   }
   readonly dispatch: 'open' | 'waiting-quota' | 'paused-budget'
+  readonly brain?: null | BrainStatus
 }
 
 export interface ReadStatusOptions {
@@ -215,6 +253,185 @@ function heartbeatFreshness(
   if (heartbeatMs > nowMs) return 'future'
   if (nowMs - heartbeatMs >= staleAfterMs) return 'stale'
   return 'fresh'
+}
+
+function isBrainCallStatus(value: unknown): value is BrainCallStatus {
+  return typeof value === 'string' && (BRAIN_CALL_STATUSES as readonly string[]).includes(value)
+}
+
+function isBrainCallType(value: unknown): value is BrainCallType {
+  return typeof value === 'string' && (BRAIN_CALL_TYPES as readonly string[]).includes(value)
+}
+
+function readBrainStatus(db: DatabaseSync, tableNames: ReadonlySet<string>): BrainStatus | null {
+  const hasCalls = tableNames.has('brain_calls')
+  const hasOverrides = tableNames.has('brain_overrides')
+  if (!hasCalls && !hasOverrides) return null
+
+  const callCountRow = hasCalls
+    ? (db.prepare('SELECT COUNT(*) AS count FROM brain_calls').get() as { readonly count?: unknown } | undefined)
+    : { count: 0 }
+  const overrideCountRow = hasOverrides
+    ? (db.prepare('SELECT COUNT(*) AS count FROM brain_overrides').get() as { readonly count?: unknown } | undefined)
+    : { count: 0 }
+  if (!isNonnegativeSafeInteger(callCountRow?.count) || !isNonnegativeSafeInteger(overrideCountRow?.count)) {
+    throw new Error('status: malformed brain row count')
+  }
+  const totalCalls = callCountRow.count
+  const overrideCount = overrideCountRow.count
+  if (totalCalls === 0 && overrideCount === 0) return null
+
+  const byStatus: Record<BrainCallStatus, number> = {
+    pending: 0,
+    ok: 0,
+    insufficient_evidence: 0,
+    escalated: 0,
+    vetoed: 0,
+    failed: 0,
+  }
+  const byType: Record<BrainCallType, number> = {
+    plan: 0,
+    answer: 0,
+    unblock: 0,
+    triage: 0,
+    arbitrate: 0,
+    'change-impact': 0,
+    'milestone-review': 0,
+  }
+
+  if (hasCalls) {
+    const statusRows = db
+      .prepare('SELECT status, COUNT(*) AS count FROM brain_calls GROUP BY status')
+      .all() as Array<{ readonly status: unknown; readonly count: unknown }>
+    for (const row of statusRows) {
+      if (!isBrainCallStatus(row.status) || !isNonnegativeSafeInteger(row.count)) {
+        throw new Error('status: malformed brain_calls status count')
+      }
+      byStatus[row.status] = row.count
+    }
+
+    const typeRows = db
+      .prepare('SELECT call_type, COUNT(*) AS count FROM brain_calls GROUP BY call_type')
+      .all() as Array<{ readonly call_type: unknown; readonly count: unknown }>
+    for (const row of typeRows) {
+      if (!isBrainCallType(row.call_type) || !isNonnegativeSafeInteger(row.count)) {
+        throw new Error('status: malformed brain_calls call_type count')
+      }
+      byType[row.call_type] = row.count
+    }
+  }
+
+  let invalidOutputCount = 0
+  let invalidOutputRate = 0
+  let repairSuccessCount = 0
+  let crossFamilyRetryCount = 0
+  const hasAttempts = tableNames.has('brain_call_attempts')
+  if (hasAttempts) {
+    const attemptStats = db
+      .prepare(`
+        SELECT
+          COUNT(*) AS total_attempts,
+          COALESCE(SUM(CASE WHEN outcome = 'invalid_output' THEN 1 ELSE 0 END), 0) AS invalid_output_count,
+          COALESCE(SUM(CASE WHEN stage = 'repair' AND outcome IN ('valid', 'vetoed') THEN 1 ELSE 0 END), 0) AS repair_success_count,
+          COALESCE(SUM(CASE WHEN stage = 'cross_family_retry' THEN 1 ELSE 0 END), 0) AS cross_family_retry_count
+        FROM brain_call_attempts
+      `)
+      .get() as {
+        readonly total_attempts?: unknown
+        readonly invalid_output_count?: unknown
+        readonly repair_success_count?: unknown
+        readonly cross_family_retry_count?: unknown
+      } | undefined
+    if (
+      !isNonnegativeSafeInteger(attemptStats?.total_attempts) ||
+      !isNonnegativeSafeInteger(attemptStats?.invalid_output_count) ||
+      !isNonnegativeSafeInteger(attemptStats?.repair_success_count) ||
+      !isNonnegativeSafeInteger(attemptStats?.cross_family_retry_count)
+    ) {
+      throw new Error('status: malformed brain_call_attempts counts')
+    }
+    invalidOutputCount = attemptStats.invalid_output_count
+    invalidOutputRate = attemptStats.total_attempts === 0 ? 0 : invalidOutputCount / attemptStats.total_attempts
+    repairSuccessCount = attemptStats.repair_success_count
+    crossFamilyRetryCount = attemptStats.cross_family_retry_count
+  }
+
+  const recent: BrainRecentCall[] = []
+  if (hasCalls) {
+    const recentSql = hasAttempts
+      ? `SELECT
+          c.call_id,
+          c.project_id,
+          c.call_type,
+          c.status,
+          c.escalation_reason,
+          c.started_at,
+          c.ended_at,
+          (SELECT COUNT(*) FROM brain_call_attempts a WHERE a.call_id = c.call_id) AS attempts
+        FROM brain_calls c
+        ORDER BY c.started_at DESC, c.call_id DESC
+        LIMIT 10`
+      : `SELECT
+          c.call_id,
+          c.project_id,
+          c.call_type,
+          c.status,
+          c.escalation_reason,
+          c.started_at,
+          c.ended_at,
+          0 AS attempts
+        FROM brain_calls c
+        ORDER BY c.started_at DESC, c.call_id DESC
+        LIMIT 10`
+    const recentRows = db.prepare(recentSql).all() as Array<{
+      readonly call_id: unknown
+      readonly project_id: unknown
+      readonly call_type: unknown
+      readonly status: unknown
+      readonly escalation_reason: unknown
+      readonly started_at: unknown
+      readonly ended_at: unknown
+      readonly attempts: unknown
+    }>
+    for (const row of recentRows) {
+      if (
+        typeof row.call_id !== 'string' ||
+        typeof row.project_id !== 'string' ||
+        !isBrainCallType(row.call_type) ||
+        !isBrainCallStatus(row.status) ||
+        (row.escalation_reason !== null && typeof row.escalation_reason !== 'string') ||
+        typeof row.started_at !== 'string' ||
+        (row.ended_at !== null && typeof row.ended_at !== 'string') ||
+        !isNonnegativeSafeInteger(row.attempts)
+      ) {
+        throw new Error('status: malformed brain_calls recent row')
+      }
+      recent.push({
+        callId: row.call_id,
+        projectId: row.project_id,
+        callType: row.call_type,
+        status: row.status,
+        escalationReason: row.escalation_reason,
+        startedAt: row.started_at,
+        endedAt: row.ended_at,
+        attempts: row.attempts,
+      })
+    }
+  }
+
+  return {
+    totalCalls,
+    byStatus,
+    byType,
+    invalidOutputCount,
+    invalidOutputRate,
+    repairSuccessCount,
+    crossFamilyRetryCount,
+    vetoedCount: byStatus.vetoed,
+    escalatedCount: byStatus.escalated,
+    overrideCount,
+    recent,
+  }
 }
 
 /**
@@ -1044,6 +1261,9 @@ export function readStatus(stateDir: string, options: ReadStatusOptions): Status
         dispatch = 'waiting-quota'
       }
 
+      const hasBrainTables = tableNames.has('brain_calls') || tableNames.has('brain_overrides')
+      const brain = readBrainStatus(db, tableNames)
+
       db.exec('COMMIT')
 
       const statusObj: Status = hasV5Tables
@@ -1060,6 +1280,7 @@ export function readStatus(stateDir: string, options: ReadStatusOptions): Status
             quota,
             budget,
             dispatch,
+            brain,
           }
         : {
             schemaVersion: SCHEMA_VERSION,
@@ -1071,6 +1292,7 @@ export function readStatus(stateDir: string, options: ReadStatusOptions): Status
             quota,
             budget,
             dispatch,
+            ...(hasBrainTables ? { brain } : {}),
           }
       return statusObj
     } catch (error) {
@@ -1368,6 +1590,20 @@ export function formatStatus(status: Status): string {
     lines.push(`\u0623\u062d\u062f\u0627\u062b GitHub: \u0645\u062a\u062c\u0627\u0647\u0644=${ignored}, \u0645\u0639\u0644\u0642=${pending}, \u0645\u0642\u0628\u0648\u0644=${approved}, \u0645\u0631\u0641\u0648\u0636=${rejected}`)
     for (const event of status.github.pending) {
       lines.push(`\u062d\u062f\u062b: ${event.eventId}, \u0627\u0644\u0645\u0633\u062a\u0648\u062f\u0639=${event.repo}, \u0627\u0644\u0642\u0636\u064a\u0629=${event.issue}, \u0627\u0644\u0645\u0631\u0633\u0644=${sanitizeLine(event.actor)}, \u0627\u0644\u0639\u0646\u0648\u0627\u0646=${sanitizeLine(event.title)}, \u0627\u0644\u0646\u0637\u0627\u0642=${event.scope.join(', ')}, \u0627\u0644\u0627\u0633\u062a\u0644\u0627\u0645=${event.receivedAt}`)
+    }
+  }
+
+  if (status.brain !== null && status.brain !== undefined) {
+    const b = status.brain
+    lines.push(
+      `العقل القيادي: إجمالي الاستدعاءات=${b.totalCalls}، المخرجات غير الصالحة=${b.invalidOutputCount}، معدل عدم الصلاحية=${b.invalidOutputRate}، الإصلاحات الناجحة=${b.repairSuccessCount}، محاولات العائلة الأخرى=${b.crossFamilyRetryCount}، المرفوضة بالسياسة=${b.vetoedCount}، المُصعَّدة=${b.escalatedCount}، التجاوزات=${b.overrideCount}`,
+    )
+    for (const call of b.recent) {
+      const reasonPart = call.escalationReason !== null ? `، السبب=${sanitizeLine(call.escalationReason)}` : ''
+      const endedPart = call.endedAt !== null ? `، الانتهاء=${call.endedAt}` : ''
+      lines.push(
+        `استدعاء العقل: المعرف=${sanitizeLine(call.callId)}، المشروع=${sanitizeLine(call.projectId)}، النوع=${call.callType}، الحالة=${call.status}، المحاولات=${call.attempts}، البدء=${call.startedAt}${endedPart}${reasonPart}`,
+      )
     }
   }
   return lines.join('\n')

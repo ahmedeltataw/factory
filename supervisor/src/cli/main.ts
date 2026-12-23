@@ -300,7 +300,262 @@ async function runLimitsQuotaBudget(argv: readonly string[]): Promise<number> {
   }
 }
 
+async function runBrain(argv: readonly string[]): Promise<number> {
+  const action = argv[1]
+  const brainUsage = (): number => {
+    process.stderr.write('خطأ في الوسائط: factory brain <validate|prompt|override>\n')
+    return 2
+  }
+  if (action !== 'validate' && action !== 'prompt' && action !== 'override') return brainUsage()
+
+  const allowed =
+    action === 'validate'
+      ? ['--type', '--file', '--json']
+      : action === 'prompt'
+        ? ['--type', '--card', '--stack', '--project', '--bundle', '--json']
+        : ['--state-dir', '--author', '--reason', '--scope', '--call-id', '--expires-at', '--adr', '--command-id', '--json']
+
+  const values: Record<string, string> = {}
+  let json = false
+  for (let i = 2; i < argv.length; i++) {
+    const key = argv[i]!
+    if (!allowed.includes(key)) return brainUsage()
+    if (key === '--json') {
+      if (json) return brainUsage()
+      json = true
+      continue
+    }
+    const value = argv[++i]
+    if (values[key] !== undefined || value === undefined || value.startsWith('-') || !value.trim() || !value.isWellFormed()) {
+      return brainUsage()
+    }
+    values[key] = value
+  }
+
+  if (action === 'validate') {
+    const { BRAIN_CALL_TYPES, validateBrainOutput } = await import('../brain/schemas.ts')
+    const { evaluatePolicyVetoes } = await import('../brain/policy-veto.ts')
+    const callType = values['--type']
+    const filePath = values['--file']
+    if (callType === undefined || filePath === undefined || !(BRAIN_CALL_TYPES as readonly string[]).includes(callType)) {
+      return brainUsage()
+    }
+    let raw: string
+    try {
+      raw = readFileSync(filePath, 'utf8')
+    } catch (error) {
+      process.stderr.write(`تعذرت قراءة الملف: ${error instanceof Error ? error.message : String(error)}\n`)
+      return 1
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch (error) {
+      process.stderr.write(`تنسيق JSON غير صالح: ${error instanceof Error ? error.message : String(error)}\n`)
+      return 1
+    }
+    const typedCall = callType as import('../brain/schemas.ts').BrainCallType
+    const validation = validateBrainOutput(typedCall, parsed)
+    if (!validation.ok) {
+      process.stderr.write(`فشل التحقق من مخطط المخرجات: ${validation.errors.join('; ')}\n`)
+      if (json) {
+        process.stdout.write(`${JSON.stringify({ allowed: false, vetoes: [], errors: validation.errors })}\n`)
+      }
+      return 1
+    }
+    const veto = evaluatePolicyVetoes(typedCall, validation.data)
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ allowed: veto.allowed, vetoes: veto.vetoes })}\n`)
+    } else if (veto.allowed) {
+      process.stdout.write('صالح: تم اجتياز التحقق من المخطط والسياسة\n')
+    } else {
+      process.stdout.write(`مرفوض بالسياسة: ${veto.vetoes.join(', ')}\n`)
+    }
+    return veto.allowed ? 0 : 1
+  }
+
+  if (action === 'prompt') {
+    const { BRAIN_CALL_TYPES } = await import('../brain/schemas.ts')
+    const { CORE_CARD_ROLES, loadCoreCard, validateCard } = await import('../brain/cards.ts')
+    const { buildBrainPrompt } = await import('../brain/prompt-prefix.ts')
+    const callType = values['--type']
+    const cardRole = values['--card']
+    if (
+      callType === undefined ||
+      cardRole === undefined ||
+      !(BRAIN_CALL_TYPES as readonly string[]).includes(callType) ||
+      !(CORE_CARD_ROLES as readonly string[]).includes(cardRole)
+    ) {
+      return brainUsage()
+    }
+    let coreCard: import('../brain/cards.ts').ParsedRoleCard
+    try {
+      const role = cardRole as import('../brain/cards.ts').CoreCardRole
+      coreCard = loadCoreCard(role)
+    } catch (error) {
+      process.stderr.write(`تعذر تحميل بطاقة الدور: ${error instanceof Error ? error.message : String(error)}\n`)
+      return 1
+    }
+
+    const loadAddendum = (
+      flag: '--stack' | '--project',
+      layer: 'stack' | 'project',
+    ): { ok: true; card: import('../brain/cards.ts').ParsedRoleCard | null } | { ok: false } => {
+      const filePath = values[flag]
+      if (filePath === undefined) return { ok: true, card: null }
+      let raw: string
+      try {
+        raw = readFileSync(filePath, 'utf8')
+      } catch (error) {
+        process.stderr.write(`تعذرت قراءة بطاقة الطبقة: ${error instanceof Error ? error.message : String(error)}\n`)
+        return { ok: false }
+      }
+      const validated = validateCard(raw, layer)
+      if (!validated.ok) {
+        process.stderr.write(`بطاقة الطبقة غير صالحة: ${validated.errors.join('; ')}\n`)
+        return { ok: false }
+      }
+      return { ok: true, card: validated.card }
+    }
+
+    const stack = loadAddendum('--stack', 'stack')
+    if (!stack.ok) return 1
+    const project = loadAddendum('--project', 'project')
+    if (!project.ok) return 1
+
+    let taskBundle: unknown = {}
+    let untrustedEvidence: import('../brain/prompt-prefix.ts').UntrustedEvidenceItem[] = []
+    if (values['--bundle'] !== undefined) {
+      let raw: string
+      try {
+        raw = readFileSync(values['--bundle']!, 'utf8')
+      } catch (error) {
+        process.stderr.write(`تعذرت قراءة ملف الحزمة: ${error instanceof Error ? error.message : String(error)}\n`)
+        return 1
+      }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(raw)
+      } catch (error) {
+        process.stderr.write(`تنسيق JSON غير صالح في ملف الحزمة: ${error instanceof Error ? error.message : String(error)}\n`)
+        return 1
+      }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        process.stderr.write('بنية ملف الحزمة غير صالحة\n')
+        return 1
+      }
+      const bundleObj = parsed as Record<string, unknown>
+      taskBundle = Object.hasOwn(bundleObj, 'taskBundle') ? bundleObj.taskBundle : {}
+      if (bundleObj.untrustedEvidence !== undefined) {
+        if (!Array.isArray(bundleObj.untrustedEvidence)) {
+          process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
+          return 1
+        }
+        for (const item of bundleObj.untrustedEvidence) {
+          if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+            process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
+            return 1
+          }
+          const rec = item as Record<string, unknown>
+          if (
+            typeof rec.id !== 'string' ||
+            typeof rec.source !== 'string' ||
+            (rec.trust !== 'untrusted' && rec.trust !== 'verified') ||
+            typeof rec.content !== 'string'
+          ) {
+            process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
+            return 1
+          }
+          untrustedEvidence.push({ id: rec.id, source: rec.source, trust: rec.trust, content: rec.content })
+        }
+      }
+    }
+
+    const built = buildBrainPrompt({
+      callType: callType as import('../brain/schemas.ts').BrainCallType,
+      coreCard,
+      stackCard: stack.card,
+      projectCard: project.card,
+      taskBundle,
+      untrustedEvidence,
+    })
+    if (json) {
+      process.stdout.write(`${JSON.stringify(built)}\n`)
+    } else {
+      process.stdout.write(
+        [
+          `النوع: ${callType}`,
+          `البطاقة: ${coreCard.metadata.role} (${coreCard.metadata.card_version})`,
+          `بصمة البادئة: ${built.prefixHash}`,
+          `بصمة المدخلات: ${built.inputHash}`,
+          built.systemPrefix,
+          '---',
+          built.userBundle,
+        ].join('\n') + '\n',
+      )
+    }
+    return 0
+  }
+
+  // override: queue brain.override command only
+  const { appendCommand, isValidIsoTimestamp, parseBrainOverrideScope } = await import('../app/commands.ts')
+  if (
+    values['--state-dir'] === undefined ||
+    values['--author'] === undefined ||
+    values['--reason'] === undefined ||
+    values['--scope'] === undefined ||
+    (values['--command-id'] !== undefined &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(values['--command-id']))
+  ) {
+    return brainUsage()
+  }
+  const parsedScope = parseBrainOverrideScope(values['--scope']!.split(','))
+  if (!parsedScope.ok) return brainUsage()
+  if (values['--expires-at'] !== undefined && !isValidIsoTimestamp(values['--expires-at'])) return brainUsage()
+
+  const payload = {
+    author: values['--author']!.trim(),
+    reason: values['--reason']!.trim(),
+    scope: parsedScope.scope,
+    ...(values['--call-id'] !== undefined ? { callId: values['--call-id']!.trim() } : {}),
+    ...(values['--expires-at'] !== undefined ? { expiresAt: values['--expires-at']!.trim() } : {}),
+    ...(values['--adr'] !== undefined ? { followupAdr: values['--adr']!.trim() } : {}),
+  }
+
+  try {
+    const path = join(values['--state-dir']!, 'state.sqlite')
+    if (!existsSync(path)) throw new Error('missing database')
+    const db = new DatabaseSync(path)
+    try {
+      db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000')
+      const project = db.prepare('SELECT project_id FROM project_config').get() as { project_id: string } | undefined
+      if (!project) throw new Error('missing project')
+      const id = values['--command-id'] ?? randomUUID()
+      const existing = db.prepare('SELECT created_at FROM commands WHERE id = ?').get(id) as { created_at: string } | undefined
+      const result = appendCommand(db, {
+        id,
+        projectId: project.project_id,
+        kind: 'brain.override',
+        payloadJson: JSON.stringify(payload),
+        createdAt: existing?.created_at ?? new Date().toISOString(),
+      })
+      if (json) {
+        process.stdout.write(`${JSON.stringify({ result, commandId: id, kind: 'brain.override', payload })}\n`)
+      } else {
+        process.stdout.write(`${result} ${id}\nتم تسجيل الأمر\n`)
+      }
+      return 0
+    } finally {
+      db.close()
+    }
+  } catch (error) {
+    process.stderr.write(`تعذر تنفيذ الأمر: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 1
+  }
+}
+
 async function runTaskOrInit(argv: readonly string[]): Promise<number> {
+  if (argv[0] === 'brain') return await runBrain(argv)
   if (argv[0] === 'github') return await runGitHub(argv)
   if (['limits', 'quota', 'budget'].includes(argv[0] ?? '')) return await runLimitsQuotaBudget(argv)
   const isInit = argv[0] === 'init'

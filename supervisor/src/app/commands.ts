@@ -80,3 +80,43 @@ export function appendCommand(db: DatabaseSync, input: Command): AppendCommandRe
   }
   return 'duplicate'
 }
+
+const BRAIN_SCOPE_ENTRY_PATTERN = /^[a-zA-Z0-9._:/-]+$/
+const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|([+-])(\d{2}):(\d{2}))$/
+
+export function parseBrainOverrideScope(
+  value: unknown,
+): { readonly ok: true; readonly scope: readonly string[] } | { readonly ok: false } {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 20) return { ok: false }
+  const normalized: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || /[\r\n\0]/.test(item)) return { ok: false }
+    const trimmed = item.trim()
+    if (trimmed.length < 1 || trimmed.length > 128) return { ok: false }
+    if (!BRAIN_SCOPE_ENTRY_PATTERN.test(trimmed)) return { ok: false }
+    if (trimmed.split('/').includes('..')) return { ok: false }
+    normalized.push(trimmed)
+  }
+  return { ok: true, scope: Array.from(new Set(normalized)).sort() }
+}
+
+export function isValidIsoTimestamp(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.isWellFormed()) return false
+  const match = ISO_TIMESTAMP_PATTERN.exec(value)
+  if (!match) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = Number(match[4])
+  const minute = Number(match[5])
+  const second = Number(match[6])
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return false
+  if (match[8] !== 'Z') {
+    const offHour = Number(match[10])
+    const offMin = Number(match[11])
+    if (offHour > 23 || offMin > 59) return false
+  }
+  const date = new Date(Date.UTC(year, month - 1, day))
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return false
+  return Number.isFinite(Date.parse(value))
+}
