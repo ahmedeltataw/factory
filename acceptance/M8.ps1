@@ -1305,8 +1305,8 @@ try {
       Assert-Demo ($markerCount -eq 1) "Expected exactly 1 real $marker in userBundle A, got $markerCount"
     }
     Assert-Demo (@(Get-ChildItem -LiteralPath $pureWorkDir -Force).Count -eq 0) "brain prompt created unexpected files in pure workdir"
-    $cloneDirs = @(Get-ChildItem -LiteralPath $dest -Directory -Force | Where-Object { $_.Name -ne 'node_modules' -and $_.Name -ne '.git' })
-    $strayDbs = @(Get-ChildItem -LiteralPath $dest -File -Filter '*.sqlite*') + @($cloneDirs | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Filter '*.sqlite*' })
+    $cloneDirs = @(Get-ChildItem -LiteralPath $dest -Directory -Force -ErrorAction Stop | Where-Object { $_.Name -ne 'node_modules' -and $_.Name -ne '.git' })
+    $strayDbs = @(Get-ChildItem -LiteralPath $dest -File -Force -ErrorAction Stop -Filter '*.sqlite*') + @($cloneDirs | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction Stop -Filter '*.sqlite*' })
     Assert-Demo ($strayDbs.Count -eq 0) "Pure brain commands left a database in the clone: $($strayDbs.FullName -join ', ')"
     $global:LASTEXITCODE = 0
   })) { throw 'Step 12 failed' }
@@ -1711,8 +1711,11 @@ process.stdout.write(JSON.stringify(summary));
     Assert-Demo ($b.byStatus.failed -eq 0) "Expected byStatus.failed 0, got $($b.byStatus.failed)"
     $expectedTypes = @{ 'plan' = 0; 'answer' = 1; 'unblock' = 3; 'triage' = 0; 'arbitrate' = 0; 'change-impact' = 0; 'milestone-review' = 0 }
     Assert-Demo (@($b.byType.PSObject.Properties).Count -eq $expectedTypes.Count) "byType does not hold exactly the seven call types"
+    $typeNames = [string[]]@($b.byType.PSObject.Properties.Name)
     foreach ($type in $expectedTypes.Keys) {
-      Assert-Demo ($b.byType.$type -eq $expectedTypes[$type]) "Expected byType.$type $($expectedTypes[$type]), got $($b.byType.$type)"
+      $typeCount = $b.byType.$type
+      Assert-Demo ([Array]::IndexOf($typeNames, [string]$type) -ge 0) "byType is missing the exact key $type"
+      Assert-Demo (($typeCount -is [int] -or $typeCount -is [long]) -and $typeCount -eq $expectedTypes[$type]) "Expected byType.$type $($expectedTypes[$type]), got $($b.byType.$type)"
     }
     Assert-Demo ($b.invalidOutputCount -eq 3) "Expected invalidOutputCount 3, got $($b.invalidOutputCount)"
     Assert-Demo ([Math]::Abs([double]$b.invalidOutputRate - 0.375) -lt 1e-9) "Expected invalidOutputRate 0.375, got $($b.invalidOutputRate)"
