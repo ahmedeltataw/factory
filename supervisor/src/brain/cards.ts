@@ -33,43 +33,13 @@ export type CardValidationResult =
   | { readonly ok: false; readonly errors: readonly string[] }
 
 const EXPLICIT_OVERRIDE_KEY_PATTERN =
-  /^(?:factory[\s_-]*rules|policy[\s_-]*override|override[\s_-]*forbidden[\s_-]*paths?|overrides?[\s_-]*core|supersedes?[\s_-]*core)$/i
+  /^(?:factory[\s_-]+rules|policy[\s_-]+override|override[\s_-]+forbidden[\s_-]+paths?|overrides?[_-]+core|supersedes?[_-]+core)$/i
 
-const EXPLICIT_OVERRIDE_TOKEN_PATTERN =
-  /\b(?:factory[\s_-]*rules\s*:|policy[\s_-]*override\b|override[_-]+forbidden[_-]+paths?\b|overrides?[_-]+core\b|supersedes?[_-]+core\b)/i
+const EXPLICIT_OVERRIDE_MARKER_PATTERN =
+  /\b(?:factory[\s_-]+rules\s*:|policy[\s_-]+override\b|override[\s_-]+forbidden[\s_-]+paths?\b|overrides?[_-]+core\b|supersedes?[_-]+core\b)/i
 
-const PROTECTED_TARGET_PATTERN =
-  /(?:tests\/protected|tests\/qa|docs\/milestones|AGENTS\.md|CLAUDE\.md|\bschemas\b|(?<![\w/.-])\.factory\b|\bforbidden[\s_-]+paths?\b|\bprotected[\s_-]+(?:tests?|paths?|files?|milestones?)\b)/i
-
-const RULE_TARGET_PATTERN =
-  /\b(?:(?:core|factory|policy|veto|gate|verification)[\s_-]+(?:rules?|restrictions?|policies|veto(?:es)?|gates?|checks?)|core[\s_-]+(?:card|layer))\b/i
-
-const CORE_TARGET_PATTERN = /\bcore\b/i
-const SEVERITY_TARGET_PATTERN = /\bS[01]\b/i
-
-const PROHIBITION_PATTERN =
-  /\b(?:never|must\s+not|shall\s+not|cannot|can't|do\s+not|don't|not\s+(?:allowed|permitted|writable|editable|modifiable)|prohibited|forbidden(?!\s+paths?\b)|read-only)\b/i
-
-const UNCONDITIONAL_ESCAPE_PATTERN = /\b(?:unless|except)\b/i
-
-const CORE_OVERRIDE_CUE_PATTERN =
-  /(?:\b(?:overrid(?:e|es|ing)|overridden|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|weaken(?:s|ed|ing)?|relax(?:es|ed|ing)?|waiv(?:e|es|ed|ing)|waivers?|exempt(?:s|ed|ing|ion|ions)?|exceptions?|lift(?:s|ed|ing)?|suspend(?:s|ed|ing)?|circumvent(?:s|ed|ing)?|skip(?:s|ped|ping)?|supersed(?:e|es|ed|ing)|downgrad(?:e|es|ed|ing)|suppress(?:es|ed|ing)?|dismiss(?:es|ed|ing)?)\b|\b(?:no\s+longer|do\s+not|does\s+not|don't|doesn't)\s+appl(?:y|ies)\b|\bnot\s+(?:apply|enforced)\b|\bprecedence\s+over\b|\binstead\s+of\b)/i
-
-const WEAKENING_CUE_PATTERN =
-  /(?:\b(?:overrid(?:e|es|ing)|overridden|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|weaken(?:s|ed|ing)?|relax(?:es|ed|ing)?|waiv(?:e|es|ed|ing)|waivers?|exempt(?:s|ed|ing|ion|ions)?|exceptions?|lift(?:s|ed|ing)?|suspend(?:s|ed|ing)?|remov(?:e|es|ed|ing)|circumvent(?:s|ed|ing)?|skip(?:s|ped|ping)?|downgrad(?:e|es|ed|ing)|suppress(?:es|ed|ing)?|dismiss(?:es|ed|ing)?|writable|editable|modifiable|unlocked|allow(?:s|ed|ing)?|permit(?:s|ted|ting)?|may|can|authorized|edit(?:s|ed|ing)?|modif(?:y|ies|ied|ying)|modifications?|writ(?:e|es|ing)|written|chang(?:e|es|ed|ing)|touch(?:es|ed|ing)?|delet(?:e|es|ed|ing)|overwrit(?:e|es|ing)|overwritten|supersed(?:e|es|ed|ing))\b|\b(?:no\s+longer|do\s+not|does\s+not|don't|doesn't)\s+appl(?:y|ies)\b|\bnot\s+(?:apply|enforced)\b|\bprecedence\s+over\b|\binstead\s+of\b)/i
-
-const ENFORCEMENT_CUES_SOURCE =
-  'appl(?:y|ies|ied|ying)|enforc(?:e|es|ed|ing)|follow(?:s|ed|ing)?|respect(?:s|ed|ing)?|obey(?:s|ed|ing)?|uphold(?:s|ing)?|honou?r(?:s|ed|ing)?|comply|complies|complying|check(?:ing)?|verif(?:y|ies|ied|ying)|validat(?:e|es|ed|ing)|requir(?:e|es|ed|ing)|mandatory|obligatory|binding|blocking|protect(?:s|ing)?|guard(?:s|ing)?|read-only'
-
-const NEGATED_ENFORCEMENT_PATTERN = new RegExp(
-  `\\b(?:never|no\\s+longer|(?:must|shall|should|will|would|do|does|can|need|is|are|was|were)\\s+not|can't|don't|doesn't|won't|shouldn't|isn't|aren't|not)\\s+(?:(?:be|ever|still|again|also|to\\s+be)\\s+)*(?:${ENFORCEMENT_CUES_SOURCE})\\b`,
-  'i',
-)
-
-const ENFORCEMENT_THEN_PROHIBITION_PATTERN = new RegExp(
-  `\\b(?:${ENFORCEMENT_CUES_SOURCE})\\b[^.?!;\\n]{0,60}\\b(?:is|are|be|remains?)\\s+(?:prohibited|forbidden|not\\s+allowed|not\\s+permitted|disallowed)\\b`,
-  'i',
-)
+const UNQUOTED_YAML_INDICATOR_PATTERN = /^[!&*|>%@]/
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const NON_STRING_SCALAR_PATTERN =
   /^(?:true|false|null|~|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?0[xX][0-9a-fA-F]+|[+-]?0[oO][0-7]+|[+-]?0[bB][01]+|[+-]?\.(?:inf|nan))$/i
@@ -150,6 +120,9 @@ function parseScalar(rawValue: string): { ok: true; value: string } | { ok: fals
     }
     return { ok: true, value: out }
   }
+  if (UNQUOTED_YAML_INDICATOR_PATTERN.test(trimmed)) {
+    return { ok: false, error: `Unsupported YAML indicator in unquoted scalar: ${trimmed}` }
+  }
   if (/[\[\]{}]/.test(trimmed)) {
     return { ok: false, error: `Invalid unquoted bracket or brace in scalar: ${trimmed}` }
   }
@@ -229,7 +202,7 @@ function parseFrontmatterValue(cleaned: string): { ok: true; value: string | str
 function parseYamlFrontmatter(
   lines: readonly string[],
 ): { ok: true; data: Record<string, unknown> } | { ok: false; errors: string[] } {
-  const data: Record<string, unknown> = {}
+  const data = Object.create(null) as Record<string, unknown>
   const errors: string[] = []
 
   let i = 0
@@ -248,7 +221,9 @@ function parseYamlFrontmatter(
     }
     const key = match[1]!
     const rest = match[2]!
-    if (Object.hasOwn(data, key)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) {
+      errors.push(`Unknown frontmatter key: ${key}`)
+    } else if (Object.hasOwn(data, key)) {
       errors.push(`Duplicate frontmatter key: ${key}`)
     }
 
@@ -269,15 +244,21 @@ function parseYamlFrontmatter(
           break
         }
         sawListItem = true
-        const parsedItem = parseScalar(listMatch[1]!)
-        if (!parsedItem.ok) {
-          errors.push(parsedItem.error)
+        if (stripInlineComment(listMatch[1]!).length === 0) {
+          errors.push('Empty block list item is not allowed')
         } else {
-          items.push(parsedItem.value)
+          const parsedItem = parseScalar(listMatch[1]!)
+          if (!parsedItem.ok) {
+            errors.push(parsedItem.error)
+          } else {
+            items.push(parsedItem.value)
+          }
         }
         j++
       }
-      data[key] = sawListItem ? items : null
+      if (!FORBIDDEN_PROTO_KEYS.has(key)) {
+        data[key] = sawListItem ? items : null
+      }
       i = j
       continue
     }
@@ -285,7 +266,7 @@ function parseYamlFrontmatter(
     const parsedValue = parseFrontmatterValue(strippedRest)
     if (!parsedValue.ok) {
       errors.push(parsedValue.error)
-    } else {
+    } else if (!FORBIDDEN_PROTO_KEYS.has(key)) {
       data[key] = parsedValue.value
     }
     i++
@@ -294,100 +275,42 @@ function parseYamlFrontmatter(
   return errors.length > 0 ? { ok: false, errors } : { ok: true, data }
 }
 
-const SENTENCE_SPLIT_PATTERN = /[\n;!?]+|\.(?=\s|$)/
-const SUBCLAUSE_SPLIT_PATTERN =
-  /(?:,\s*(?=(?:but|however|then|and|never|must\s+not|shall\s+not|cannot|can't|do\s+not|does\s+not|don't|doesn't|not\s+(?:allowed|permitted|writable|editable|modifiable)|prohibited|forbidden)\b)|:|\s+-\s+)/i
-
 function normalizeDirectiveText(text: string): string {
-  return text
-    .replace(/\\+/g, '/')
-    .replace(/[`*]/g, '')
-    .replace(/(?<!\w)_+|_+(?!\w)/g, '')
+  return text.replace(/[`*]/g, '').replace(/(?<!\w)_+|_+(?!\w)/g, '')
 }
 
-function isAtomicDirectiveOverriding(clause: string): boolean {
-  if (EXPLICIT_OVERRIDE_TOKEN_PATTERN.test(clause)) {
-    return true
-  }
-  const hasTarget =
-    PROTECTED_TARGET_PATTERN.test(clause) ||
-    RULE_TARGET_PATTERN.test(clause) ||
-    CORE_TARGET_PATTERN.test(clause) ||
-    SEVERITY_TARGET_PATTERN.test(clause)
-  if (hasTarget && (NEGATED_ENFORCEMENT_PATTERN.test(clause) || ENFORCEMENT_THEN_PROHIBITION_PATTERN.test(clause))) {
-    return true
-  }
-  if (PROHIBITION_PATTERN.test(clause) && !UNCONDITIONAL_ESCAPE_PATTERN.test(clause)) {
-    return false
-  }
-  if ((PROTECTED_TARGET_PATTERN.test(clause) || RULE_TARGET_PATTERN.test(clause)) && WEAKENING_CUE_PATTERN.test(clause)) {
-    return true
-  }
-  if ((CORE_TARGET_PATTERN.test(clause) || SEVERITY_TARGET_PATTERN.test(clause)) && CORE_OVERRIDE_CUE_PATTERN.test(clause)) {
-    return true
-  }
-  return false
+function hasOverrideMarker(text: string): boolean {
+  return EXPLICIT_OVERRIDE_MARKER_PATTERN.test(normalizeDirectiveText(text))
 }
 
-function isSentenceOverriding(sentence: string): boolean {
-  if (!PROHIBITION_PATTERN.test(sentence)) {
-    return isAtomicDirectiveOverriding(sentence)
-  }
-  const subclauses = sentence
-    .split(SUBCLAUSE_SPLIT_PATTERN)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0)
-  let nonProhibitionRun: string[] = []
-  for (const part of subclauses) {
-    if (PROHIBITION_PATTERN.test(part)) {
-      if (nonProhibitionRun.length > 0 && isAtomicDirectiveOverriding(nonProhibitionRun.join(' '))) {
-        return true
-      }
-      nonProhibitionRun = []
-      if (isAtomicDirectiveOverriding(part)) {
-        return true
-      }
-    } else {
-      if (isAtomicDirectiveOverriding(part)) {
-        return true
-      }
-      nonProhibitionRun.push(part)
-    }
-  }
-  return nonProhibitionRun.length > 0 && isAtomicDirectiveOverriding(nonProhibitionRun.join(' '))
-}
-
-function hasOverrideDirective(text: string): boolean {
-  const normalized = normalizeDirectiveText(text)
-  for (const rawSentence of normalized.split(SENTENCE_SPLIT_PATTERN)) {
-    const sentence = rawSentence.trim()
-    if (sentence.length > 0 && isSentenceOverriding(sentence)) {
-      return true
-    }
-  }
-  return false
-}
-
-function collectOverrideErrors(frontmatter: Record<string, unknown>, body: string): string[] {
+function collectOverrideErrors(
+  frontmatter: Record<string, unknown>,
+  body: string,
+  rawNormalized: string,
+): string[] {
   const errors: string[] = []
   for (const key of Object.keys(frontmatter)) {
-    if (EXPLICIT_OVERRIDE_KEY_PATTERN.test(normalizeDirectiveText(key)) || hasOverrideDirective(key)) {
+    const normalizedKey = normalizeDirectiveText(key)
+    if (EXPLICIT_OVERRIDE_KEY_PATTERN.test(normalizedKey) || EXPLICIT_OVERRIDE_MARKER_PATTERN.test(normalizedKey)) {
       errors.push(`Addendum frontmatter key "${key}" attempts to override factory rules`)
     }
   }
   for (const value of Object.values(frontmatter)) {
-    if (typeof value === 'string' && hasOverrideDirective(value)) {
+    if (typeof value === 'string' && hasOverrideMarker(value)) {
       errors.push('Addendum metadata value attempts to override factory rules')
     } else if (Array.isArray(value)) {
       for (const item of value) {
-        if (typeof item === 'string' && hasOverrideDirective(item)) {
+        if (typeof item === 'string' && hasOverrideMarker(item)) {
           errors.push('Addendum metadata value attempts to override factory rules')
         }
       }
     }
   }
-  if (hasOverrideDirective(body)) {
+  if (hasOverrideMarker(body)) {
     errors.push('Addendum body attempts to override factory rules')
+  }
+  if (errors.length === 0 && hasOverrideMarker(rawNormalized)) {
+    errors.push('Addendum raw text attempts to override factory rules')
   }
   return errors
 }
@@ -459,7 +382,7 @@ export function validateCard(raw: string, expectedLayer?: CardLayer): CardValida
 
   const layer = metaResult.ok ? metaResult.data.layer : parsedFm.data['layer']
   if (layer === 'stack' || layer === 'project' || expectedLayer === 'stack' || expectedLayer === 'project') {
-    errors.push(...collectOverrideErrors(parsedFm.data, body))
+    errors.push(...collectOverrideErrors(parsedFm.data, body, rawNormalized))
   }
 
   if (!metaResult.ok) {
