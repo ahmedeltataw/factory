@@ -66,6 +66,8 @@ interface SeedAttempt {
   stage: 'primary' | 'repair' | 'cross_family_retry'
   outcome: 'invalid_output' | 'provider_error' | 'valid' | 'vetoed'
   raw?: string
+  errorDetail?: string
+  modelFamily?: string
 }
 function seedAttempts(input: BrainCallRequest, attempts: readonly SeedAttempt[]): void {
   attempts.forEach((attempt, index) => {
@@ -75,7 +77,7 @@ function seedAttempts(input: BrainCallRequest, attempts: readonly SeedAttempt[])
       'INSERT INTO brain_call_attempts (id, call_id, attempt_no, stage, provider, model, model_family, cli_version,',
       'outcome, raw_output, output_hash, error_detail, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ].join(' ')).run(randomUUID(), input.callId!, index + 1, attempt.stage, model.provider, model.model,
-      model.family, model.cliVersion, attempt.outcome, raw, raw === null ? null : hash(raw), null, timestamp, timestamp)
+      attempt.modelFamily ?? model.family, model.cliVersion, attempt.outcome, raw, raw === null ? null : hash(raw), attempt.errorDetail ?? null, timestamp, timestamp)
   })
 }
 
@@ -85,6 +87,196 @@ function seedLease(): void {
 }
 
 describe('M8-05 stateless Brain runner', () => {
+
+  it.each([null, undefined, 7, 'result', [], {}, { ok: true, rawOutput: null },
+    { ok: true, rawOutput: 1 }, { ok: true }, { ok: false, errorDetail: null },
+    { ok: false, errorDetail: 1 }, { ok: false }, { ok: 'true', rawOutput: '{}' },
+  ])('CHK-M8-05-c records malformed provider result %j as a bounded provider error', async (malformed) => {
+    const port = { invoke: () => malformed as unknown as BrainPortInvokeResult }
+    const result = await runBrainCall(db, null, port, { ...request(), retryModel: null })
+    expect(result).toMatchObject({ status: 'escalated', escalationReason: 'brain-unavailable' })
+    expect(result.attempts).toHaveLength(1)
+    expect(result.attempts[0]).toMatchObject({ outcome: 'provider_error', rawOutput: null, outputHash: null })
+    expect(result.attempts[0]!.errorDetail!.trim().length).toBeGreaterThan(0)
+    expect(result.attempts[0]!.errorDetail!.length).toBeLessThanOrEqual(2000)
+  })
+
+  it.each(['', '   ', { toString() { throw new Error('cannot stringify') } }])('CHK-M8-05-c bounds even unprintable or empty thrown values %j', async (thrown) => {
+    const result = await runBrainCall(db, null, { invoke() { throw thrown } }, { ...request(), retryModel: null })
+    expect(result).toMatchObject({ status: 'escalated', escalationReason: 'brain-unavailable' })
+    expect(result.attempts[0]).toMatchObject({ outcome: 'provider_error', rawOutput: null })
+    expect(result.attempts[0]!.errorDetail!.trim().length).toBeGreaterThan(0)
+    expect(result.attempts[0]!.errorDetail!.length).toBeLessThanOrEqual(2000)
+  })
+
+  it.each(['', '   ', 'x'.repeat(5000)])('CHK-M8-05-c normalizes bounded nonempty provider error details of length %i', async (errorDetail) => {
+    const result = await runBrainCall(db, null, new FakeBrainPort([{ ok: false, errorDetail }]), { ...request(), retryModel: null })
+    expect(result.attempts[0]?.outcome).toBe('provider_error')
+    expect(result.attempts[0]!.errorDetail!.trim().length).toBeGreaterThan(0)
+    expect(result.attempts[0]!.errorDetail!.length).toBeLessThanOrEqual(2000)
+  })
+
+
+  it('CHK-M8-05-d rejects a stale handle on a pending row before any provider call', async () => {
+    seedLease()
+    const input = request()
+    seedPending(input)
+    const port = new FakeBrainPort([valid()])
+    await expect(runBrainCall(db, { ownerId: handle.ownerId, generation: 2 } as SupervisorLeaseHandle, port, input)).rejects.toBeInstanceOf(LeaseLostError)
+    expect(port.invocations).toHaveLength(0)
+    expect(db.prepare('SELECT status FROM brain_calls').get()?.status).toBe('pending')
+    expect(db.prepare('SELECT count(*) AS count FROM brain_call_attempts').get()?.count).toBe(0)
+    expect(db.isTransaction).toBe(false)
+  })
+
+  it('CHK-M8-05-d fences the retry when the lease is lost after repair', async () => {
+    seedLease()
+    db.exec("CREATE TRIGGER lose_after_repair AFTER INSERT ON brain_call_attempts WHEN NEW.stage = 'repair' BEGIN UPDATE supervisor_lease SET generation = 2; END")
+    const port = new FakeBrainPort([invalid, valid()])
+    await expect(runBrainCall(db, handle, port, request())).rejects.toBeInstanceOf(LeaseLostError)
+    expect(port.invocations).toHaveLength(1)
+    expect(db.prepare('SELECT stage FROM brain_call_attempts ORDER BY attempt_no').all().map((row) => row.stage)).toEqual(['primary', 'repair'])
+    expect(db.prepare('SELECT status FROM brain_calls').get()?.status).toBe('pending')
+    expect(db.isTransaction).toBe(false)
+  })
+
+  it('CHK-M8-05-d leaves the row pending when the lease is lost before finalize', async () => {
+    seedLease()
+    db.exec("CREATE TRIGGER lose_before_finalize AFTER INSERT ON brain_call_attempts WHEN NEW.outcome = 'valid' BEGIN UPDATE supervisor_lease SET generation = 2; END")
+    const port = new FakeBrainPort([valid()])
+    const input = request()
+    await expect(runBrainCall(db, handle, port, input)).rejects.toBeInstanceOf(LeaseLostError)
+    expect(port.invocations).toHaveLength(1)
+    expect(db.prepare('SELECT status, final_output_json, ended_at FROM brain_calls').get()).toMatchObject({
+      status: 'pending', final_output_json: null, ended_at: null,
+    })
+    expect(db.prepare('SELECT outcome FROM brain_call_attempts').get()?.outcome).toBe('valid')
+    expect(db.isTransaction).toBe(false)
+  })
+
+  it('CHK-M8-05-d discards a slow attempt 2 after a competing caller finalizes', async () => {
+    const input = request()
+    seedPending(input)
+    seedAttempts(input, [{ stage: 'primary', outcome: 'provider_error' }])
+    let resolve!: (value: BrainPortInvokeResult) => void
+    const port = new FakeBrainPort([() => new Promise((done) => { resolve = done })])
+    const slow = runBrainCall(db, null, port, input)
+    expect(port.invocations).toHaveLength(1)
+    const winner = await runBrainCall(db, null, new FakeBrainPort([valid({ answer: 'winner' })]), input)
+    expect(winner.attempts).toHaveLength(2)
+    const attemptsBefore = db.prepare('SELECT * FROM brain_call_attempts ORDER BY attempt_no').all()
+    const callsBefore = db.prepare('SELECT * FROM brain_calls').all()
+    resolve(valid({ answer: 'loser' }))
+    expect(await slow).toEqual(winner)
+    expect(db.prepare('SELECT * FROM brain_call_attempts ORDER BY attempt_no').all()).toEqual(attemptsBefore)
+    expect(db.prepare('SELECT * FROM brain_calls').all()).toEqual(callsBefore)
+  })
+
+  it('CHK-M8-05-e retains the stored callId when resuming with a different requested ID', async () => {
+    const input = request()
+    seedPending(input)
+    seedAttempts(input, [{ stage: 'primary', outcome: 'provider_error' }])
+    const result = await runBrainCall(db, null, new FakeBrainPort([valid()]), { ...input, callId: 'different-call' })
+    expect(result.callId).toBe(input.callId)
+    expect(result.attempts.every((attempt) => attempt.callId === input.callId)).toBe(true)
+    expect(db.prepare('SELECT count(*) AS count FROM brain_calls').get()?.count).toBe(1)
+    expect(result.attempts[1]).toMatchObject({
+      stage: 'cross_family_retry', provider: retry.provider, model: retry.model, modelFamily: retry.family, cliVersion: retry.cliVersion,
+    })
+  })
+
+
+  it.each(['primary', 'repair'] as const)('CHK-M8-05-b rejects retry matching stored %s family despite swapped request families', async (stage) => {
+    const input = request()
+    seedPending(input)
+    seedAttempts(input, stage === 'primary'
+      ? [{ stage: 'primary', outcome: 'invalid_output', raw: 'bad' }]
+      : [{ stage: 'primary', outcome: 'invalid_output', raw: 'bad', modelFamily: 'other' }, { stage: 'repair', outcome: 'invalid_output' }])
+    const before = db.prepare('SELECT * FROM brain_call_attempts ORDER BY attempt_no').all()
+    const callBefore = db.prepare('SELECT * FROM brain_calls').all()
+    const port = new FakeBrainPort([valid()])
+    await expect(runBrainCall(db, null, port, {
+      ...input, primaryModel: retry, retryModel: { ...primary, family: ' CODEX ' },
+    })).rejects.toThrow('same-family-retry-forbidden')
+    expect(port.invocations).toHaveLength(0)
+    expect(db.prepare('SELECT * FROM brain_call_attempts ORDER BY attempt_no').all()).toEqual(before)
+    expect(db.prepare('SELECT * FROM brain_calls').all()).toEqual(callBefore)
+  })
+
+  it.each(['primaryModel', 'retryModel'] as const)('CHK-M8-05-b rejects blank %s family before writes', async (field) => {
+    const input = request()
+    const port = new FakeBrainPort([valid()])
+    await expect(runBrainCall(db, null, port, { ...input, [field]: { ...primary, family: '  ' } })).rejects.toThrow('same-family-retry-forbidden')
+    expect(port.invocations).toHaveLength(0)
+    expect(db.prepare('SELECT count(*) AS count FROM brain_calls').get()?.count).toBe(0)
+  })
+
+  it('CHK-M8-05-a replays terminal calls even with invalid current retry families', async () => {
+    const input = request()
+    const port = new FakeBrainPort([valid()])
+    const initial = await runBrainCall(db, null, port, input)
+    const replay = await runBrainCall(db, null, port, {
+      ...input, primaryModel: { ...primary, family: '' }, retryModel: { ...retry, family: '' },
+    })
+    expect(replay).toEqual({ ...initial, replayed: true })
+    expect(port.invocations).toHaveLength(1)
+  })
+
+
+  it('CHK-M8-05-c retains persisted vetoes after a crash and a laxer resume context', async () => {
+    const input = { ...request(), vetoContext: { forbiddenPaths: ['src/private.ts'] } }
+    const port = new FakeBrainPort([valid({ actions: [{ kind: 'request_edit', detail: 'edit', target_paths: ['src/private.ts'] }] })])
+    db.exec("CREATE TRIGGER simulated_crash BEFORE UPDATE ON brain_calls BEGIN SELECT RAISE(ABORT, 'simulated-crash'); END")
+    await expect(runBrainCall(db, null, port, input)).rejects.toThrow('simulated-crash')
+    expect(db.prepare('SELECT status FROM brain_calls').get()?.status).toBe('pending')
+    expect(db.prepare('SELECT outcome, error_detail FROM brain_call_attempts').get()).toMatchObject({
+      outcome: 'vetoed', error_detail: JSON.stringify(['forbidden-path']),
+    })
+    db.exec('DROP TRIGGER simulated_crash')
+    const result = await runBrainCall(db, null, port, { ...input, vetoContext: {} })
+    expect(result).toMatchObject({ status: 'vetoed', vetoes: ['forbidden-path'] })
+    expect(result.finalOutput?.policy_check).toEqual({ allowed: false, vetoes: ['forbidden-path'] })
+    expect(port.invocations).toHaveLength(1)
+  })
+
+  it('CHK-M8-05-c unions re-evaluated vetoes first without duplicates', async () => {
+    const input = request()
+    seedPending(input)
+    seedAttempts(input, [{ stage: 'primary', outcome: 'vetoed',
+      raw: JSON.stringify(output({ provenance: [], actions: [{ kind: 'waive_criterion', detail: 'skip' }] })),
+      errorDetail: JSON.stringify(['waive-acceptance-criteria', 'forbidden-path', 'forbidden-path']),
+    }])
+    const port = new FakeBrainPort()
+    const result = await runBrainCall(db, null, port, input)
+    const vetoes = ['missing-evidence', 'waive-acceptance-criteria', 'forbidden-path']
+    expect(result).toMatchObject({ status: 'vetoed', vetoes })
+    expect(result.finalOutput?.policy_check).toEqual({ allowed: false, vetoes })
+    expect(port.invocations).toHaveLength(0)
+  })
+
+  it.each([undefined, 'not-json', '{}', '[]'])('CHK-M8-05-c re-evaluates vetoes with unreadable or absent stored codes %j', async (errorDetail) => {
+    const input = request()
+    seedPending(input)
+    seedAttempts(input, [{ stage: 'primary', outcome: 'vetoed', errorDetail,
+      raw: JSON.stringify(output({ actions: [{ kind: 'waive_criterion', detail: 'skip' }] })),
+    }])
+    const result = await runBrainCall(db, null, new FakeBrainPort(), input)
+    expect(result).toMatchObject({ status: 'vetoed', vetoes: ['waive-acceptance-criteria'] })
+  })
+
+  it.each([
+    [JSON.stringify(output()), undefined], [JSON.stringify(output()), 'not-json'],
+    ['not-json', JSON.stringify(['forbidden-path'])],
+  ])('CHK-M8-05-c fails closed when a stored veto cannot be recovered %j %j', async (raw, errorDetail) => {
+    const input = request()
+    seedPending(input)
+    seedAttempts(input, [{ stage: 'primary', outcome: 'vetoed', raw, errorDetail }])
+    const port = new FakeBrainPort([valid()])
+    const result = await runBrainCall(db, null, port, input)
+    expect(result).toMatchObject({ status: 'escalated', escalationReason: 'brain-recovery-exhausted', finalOutput: null, finalOutputHash: null })
+    expect(port.invocations).toHaveLength(0)
+  })
+
   it('CHK-M8-05-a persists complete metadata and replays without invoking the provider', async () => {
     const input = request()
     const raw = JSON.stringify(output(), null, 2).replaceAll('\n', '\r\n')
@@ -135,6 +327,7 @@ describe('M8-05 stateless Brain runner', () => {
     expect(result.attempts.map((attempt) => [attempt.stage, attempt.outcome])).toEqual([
       ['primary', 'invalid_output'], ['repair', 'valid'],
     ])
+    expect(result.attempts[0]).toMatchObject({ outcome: 'invalid_output', rawOutput: raw, outputHash: hash(raw) })
     expect(port.invocations).toHaveLength(1)
   })
 
@@ -354,6 +547,28 @@ describe('M8-05 stateless Brain runner', () => {
 })
 
 describe('M8-05 deterministic repair and triggers', () => {
+  it.each([
+    '5" layout: {"a": 1} or 7" layout: {"b": 2}',
+    '[{"a": 1}]', '[{"a": 1,}]', 'prefix [{"a": 1}]', JSON.stringify('{"a": 1}'),
+    '5', 'true', 'null', '[]', '"text"',
+  ])('CHK-M8-05-b rejects non-object JSON and ambiguous top-level text %j', (raw) => {
+    expect(repairJsonOutput(raw)).toBeNull()
+  })
+
+  it('CHK-M8-05-b ignores prose quotes while preserving the entire real object', () => {
+    const raw = 'Note: "\n{"a": 1, "msg": "example {}"}\n"'
+    expect(repairJsonOutput(raw)).toBe('{"a": 1, "msg": "example {}"}')
+  })
+
+  it('CHK-M8-05-d rejects null rather than applying defaults', () => {
+    expect(() => deriveBrainIdempotencyKey({
+      projectId: 'project', callType: 'answer', triggerKind: 'question', targetKey: 'task', triggerVersion: null,
+    } as unknown as Parameters<typeof deriveBrainIdempotencyKey>[0])).toThrow('invalid-brain-idempotency-input')
+    expect(() => shouldTriggerUnblock({
+      sameCauseFailures: 0, blockedMs: 0, blockedThresholdMs: 100, failureThreshold: null,
+    } as unknown as Parameters<typeof shouldTriggerUnblock>[0])).toThrow('invalid-unblock-trigger-input')
+  })
+
   it('CHK-M8-05-b preserves escaped strings, braces and string commas while repairing structure', () => {
     const data = { text: 'braces { }, "quote", \\', nested: [1, { text: ',}' }] }
     const raw = 'preface ' + JSON.stringify(data).replace(']}', ',],}') + ' suffix'

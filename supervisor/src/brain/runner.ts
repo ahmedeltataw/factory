@@ -2,17 +2,22 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { fencedWrite } from '../app/fence.ts'
 import { LeaseLostError, type SupervisorLeaseHandle } from '../app/supervisor-lease.ts'
-import { evaluatePolicyVetoes, type VetoCode } from './policy-veto.ts'
+import { evaluatePolicyVetoes, VETO_CODES, type VetoCode } from './policy-veto.ts'
 import type {
   BrainAttemptStage, BrainCallAttemptRecord, BrainCallRecord, BrainCallRequest,
-  BrainCallStatus, BrainEscalationReason, BrainModelSpec, BrainPort, BrainPortInvokeResult,
+  BrainCallStatus, BrainEscalationReason, BrainModelSpec, BrainPort,
 } from './ports.ts'
 import { validateBrainOutput, type BrainCallType, type BrainOutputMap } from './schemas.ts'
 import { TRIGGER_RULES_VERSION } from './triggers.ts'
 
 export function repairJsonOutput(rawOutput: string): string | null {
   const text = rawOutput.trim().replace(/^```[^\r\n]*\r?\n/, '').replace(/\r?\n```$/, '')
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  } catch {}
   let depth = 0
+  let arrayDepth = 0
   let inString = false
   let escaped = false
   let start = -1
@@ -25,10 +30,12 @@ export function repairJsonOutput(rawOutput: string): string | null {
       else if (character === '"') inString = false
       continue
     }
-    if (character === '"') inString = true
+    if (character === '"' && depth > 0) inString = true
+    else if (character === '[' && depth === 0) arrayDepth++
+    else if (character === ']' && depth === 0) arrayDepth = Math.max(0, arrayDepth - 1)
     else if (character === '{') {
       if (depth === 0) {
-        if (objectText !== null) return null
+        if (objectText !== null || arrayDepth > 0) return null
         start = index
       }
       depth++
@@ -61,6 +68,14 @@ export function repairJsonOutput(rawOutput: string): string | null {
   } catch {
     return null
   }
+}
+
+function providerErrorDetail(error: unknown): string {
+  try {
+    const detail: unknown = error instanceof Error ? error.message : String(error)
+    if (typeof detail === 'string' && detail.trim().length > 0) return detail.slice(0, 2000)
+  } catch {}
+  return 'brain-provider-error'
 }
 
 function hashOutput(text: string): string {
@@ -199,9 +214,17 @@ export async function runBrainCall<K extends BrainCallType>(
   port: BrainPort,
   request: BrainCallRequest<K>,
 ): Promise<BrainCallRecord<K>> {
-  if (request.retryModel != null
-    && request.retryModel.family.trim().toLowerCase() === request.primaryModel.family.trim().toLowerCase()) {
-    throw new Error('same-family-retry-forbidden')
+  const existing = readCall(db, request)
+  if (existing && existing.status !== 'pending') return storedRecord<K>(db, existing, true)
+  if (request.retryModel != null) {
+    const retryFamily = request.retryModel.family.trim().toLowerCase()
+    const primaryFamily = request.primaryModel.family.trim().toLowerCase()
+    if (retryFamily === '' || primaryFamily === '' || retryFamily === primaryFamily
+      || (existing && readAttempts(db, existing.callId).some((attempt) =>
+        (attempt.stage === 'primary' || attempt.stage === 'repair')
+        && attempt.modelFamily.trim().toLowerCase() === retryFamily))) {
+      throw new Error('same-family-retry-forbidden')
+    }
   }
   const call = ensureCall(db, leaseHandle, request)
   if (call.status !== 'pending') return storedRecord<K>(db, call, true)
@@ -212,6 +235,20 @@ export async function runBrainCall<K extends BrainCallType>(
     const attempts = readAttempts(db, call.callId)
     for (const attempt of attempts) {
       const evaluated = evaluateOutput(request, attempt.rawOutput)
+      if (attempt.outcome === 'vetoed') {
+        let storedCodes: VetoCode[] = []
+        try {
+          const parsed: unknown = JSON.parse(attempt.errorDetail ?? 'null')
+          if (Array.isArray(parsed)) storedCodes = parsed.filter((code): code is VetoCode => VETO_CODES.includes(code))
+        } catch {}
+        const vetoes = [...new Set([...(evaluated?.vetoes ?? []), ...storedCodes])]
+        if (evaluated === null || vetoes.length === 0) {
+          return finalize(db, leaseHandle, request, null, 'brain-recovery-exhausted')
+        }
+        return finalize(db, leaseHandle, request, {
+          output: { ...evaluated.output, policy_check: { allowed: false, vetoes } }, vetoes,
+        }, null)
+      }
       if (evaluated !== null) return finalize(db, leaseHandle, request, evaluated, null)
     }
     const last = attempts.at(-1)
@@ -228,6 +265,10 @@ export async function runBrainCall<K extends BrainCallType>(
       stage = 'repair'
       model = { provider: last.provider, model: last.model, family: last.modelFamily, cliVersion: last.cliVersion }
     } else if (request.retryModel != null) {
+      if (attempts.some((attempt) => (attempt.stage === 'primary' || attempt.stage === 'repair')
+        && attempt.modelFamily.trim().toLowerCase() === request.retryModel!.family.trim().toLowerCase())) {
+        throw new Error('same-family-retry-forbidden')
+      }
       stage = 'cross_family_retry'
       model = request.retryModel
     } else {
@@ -241,17 +282,24 @@ export async function runBrainCall<K extends BrainCallType>(
     if (stage === 'repair') {
       rawOutput = repairJsonOutput(last!.rawOutput ?? '')
     } else {
-      let result: BrainPortInvokeResult
+      if (leaseHandle !== null) fencedWrite(db, leaseHandle, () => undefined)
       try {
-        result = await port.invoke(model, request.prompt)
+        const result: unknown = await port.invoke(model, request.prompt)
+        if (result === null || typeof result !== 'object' || !('ok' in result)) {
+          throw new Error('invalid-brain-port-result')
+        }
+        if (result.ok === true && 'rawOutput' in result && typeof result.rawOutput === 'string') {
+          rawOutput = result.rawOutput
+        } else if (result.ok === false && 'errorDetail' in result && typeof result.errorDetail === 'string') {
+          providerError = true
+          errorDetail = providerErrorDetail(result.errorDetail)
+        } else {
+          throw new Error('invalid-brain-port-result')
+        }
       } catch (error) {
         if (error instanceof LeaseLostError) throw error
-        result = { ok: false, errorDetail: error instanceof Error ? error.message : String(error) }
-      }
-      if (result.ok) rawOutput = result.rawOutput
-      else {
         providerError = true
-        errorDetail = result.errorDetail.slice(0, 2000)
+        errorDetail = providerErrorDetail(error)
       }
     }
     const evaluated = evaluateOutput(request, rawOutput)
@@ -259,7 +307,8 @@ export async function runBrainCall<K extends BrainCallType>(
       id: randomUUID(), callId: call.callId, attemptNo: ((last?.attemptNo ?? 0) + 1) as 1 | 2 | 3,
       stage, provider: model.provider, model: model.model, modelFamily: model.family, cliVersion: model.cliVersion,
       outcome: providerError ? 'provider_error' : evaluated === null ? 'invalid_output' : evaluated.vetoes.length > 0 ? 'vetoed' : 'valid',
-      rawOutput, outputHash: rawOutput === null ? null : hashOutput(rawOutput), errorDetail,
+      rawOutput, outputHash: rawOutput === null ? null : hashOutput(rawOutput),
+      errorDetail: evaluated !== null && evaluated.vetoes.length > 0 ? JSON.stringify(evaluated.vetoes) : errorDetail,
       startedAt, endedAt: now(),
     })
   }

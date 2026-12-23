@@ -12,7 +12,7 @@ export interface BrainIdempotencyInput {
 }
 
 export function deriveBrainIdempotencyKey(input: BrainIdempotencyInput): string {
-  const triggerVersion = input.triggerVersion ?? TRIGGER_RULES_VERSION
+  const triggerVersion = input.triggerVersion === undefined ? TRIGGER_RULES_VERSION : input.triggerVersion
   for (const value of [input.projectId, input.triggerKind, input.targetKey]) {
     if (typeof value !== 'string' || value.trim().length === 0 || value !== value.trim()) {
       throw new Error('invalid-brain-idempotency-input')
@@ -34,7 +34,7 @@ export interface UnblockTriggerInput {
 }
 
 export function shouldTriggerUnblock(input: UnblockTriggerInput): boolean {
-  const failureThreshold = input.failureThreshold ?? 3
+  const failureThreshold = input.failureThreshold === undefined ? 3 : input.failureThreshold
   if (!Number.isFinite(input.sameCauseFailures) || input.sameCauseFailures < 0
     || !Number.isFinite(input.blockedMs) || input.blockedMs < 0
     || !Number.isSafeInteger(failureThreshold) || failureThreshold < 1
