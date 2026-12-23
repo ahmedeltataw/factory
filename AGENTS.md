@@ -102,7 +102,7 @@ Codex (`~50%`, 5-account pool via `codex-delegate` `relay.mjs` or T3 `delegate_t
 node "C:/Users/DownTown/.claude/skills/codex-delegate/scripts/relay.mjs" --brief <brief.md> --cd <worktree> --model gpt-6.3-astra --effort xhigh
 # Read-only review: add --read-only
 ```
-`codex_sol_1000`, `codex_4` and `codex_5` reject `codex exec` (403, interactive clients only; verified 2026-12-23), so the relay works only with `codex` and `codex_250`. Run the other three through T3 `delegate_task` with `gpt-6.1-sol` (`reasoningEffort: "xhigh"`). The owner prefers `codex_4` and `codex_sol_1000`.
+`codex_sol_1000`, `codex_4` and `codex_5` reject `codex exec` (403, interactive clients only; verified 2026-12-23), so the relay works only with `codex` and `codex_250`. Run the other three through T3 `delegate_task` with `gpt-6.1-sol` (`reasoningEffort: "xhigh"`). The owner prefers `codex_4` and `codex_sol_1000`. In these threads `apply_patch` goes through PowerShell 5.1, which corrupts patches that contain quotes. Briefs must tell the builder to write a Node edit script with a single-quoted here-string (`@'...'@ | Set-Content <temp>.mjs -Encoding utf8`) and run it.
 
 Antigravity / Gemini 4 (`~42%`, 4 accounts `AGY_1..4`, models `gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-4-hydrogen` via T3 `delegate_task` or `agy-delegate`):
 ```
