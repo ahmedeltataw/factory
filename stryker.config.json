@@ -16,7 +16,13 @@
     "supervisor/src/sources/github/gate.ts",
     "supervisor/src/sources/github/ingest.ts",
     "supervisor/src/sources/github/client.ts",
-    "supervisor/src/app/quota.ts"
+    "supervisor/src/app/quota.ts",
+    "supervisor/src/brain/schemas.ts",
+    "supervisor/src/brain/policy-veto.ts",
+    "supervisor/src/brain/cards.ts",
+    "supervisor/src/brain/prompt-prefix.ts",
+    "supervisor/src/brain/runner.ts",
+    "supervisor/src/brain/triggers.ts"
   ],
   "testRunner": "vitest",
   "plugins": [
