@@ -305,6 +305,9 @@ async function runBrain(argv: readonly string[]): Promise<number> {
   const action = argv[1]
   // Diagnostics echo file content and model output: keep terminal controls out of them.
   const detail = (error: unknown): string => sanitizeLine(error instanceof Error ? error.message : String(error))
+  // JSON.stringify leaves DEL, C1 and bidi controls literal; escaping them keeps the parsed value identical.
+  const toJson = (value: unknown): string => JSON.stringify(value).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)
   const brainUsage = (): number => {
     process.stderr.write('خطأ في الوسائط: factory brain <validate|prompt|override>\n')
     return 2
@@ -345,7 +348,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
     }
     const reject = (message: string, errors: readonly string[]): number => {
       process.stderr.write(`${message}\n`)
-      if (json) process.stdout.write(`${JSON.stringify({ allowed: false, vetoes: [], errors })}\n`)
+      if (json) process.stdout.write(`${toJson({ allowed: false, vetoes: [], errors })}\n`)
       return 1
     }
     let raw: string
@@ -367,7 +370,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
     }
     const veto = evaluatePolicyVetoes(typedCall, validation.data)
     if (json) {
-      process.stdout.write(`${JSON.stringify({ allowed: veto.allowed, vetoes: veto.vetoes })}\n`)
+      process.stdout.write(`${toJson({ allowed: veto.allowed, vetoes: veto.vetoes })}\n`)
     } else if (veto.allowed) {
       process.stdout.write('صالح: تم اجتياز التحقق من المخطط والسياسة\n')
     } else {
@@ -487,7 +490,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
       return 1
     }
     if (json) {
-      process.stdout.write(`${JSON.stringify(built)}\n`)
+      process.stdout.write(`${toJson(built)}\n`)
     } else {
       process.stdout.write(
         [
@@ -498,7 +501,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
           built.systemPrefix,
           '---',
           built.userBundle,
-        ].join('\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '') + '\n',
+        ].join('\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '\ufffd') + '\n',
       )
     }
     return 0
@@ -547,7 +550,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
         createdAt: existing?.created_at ?? new Date().toISOString(),
       })
       if (json) {
-        process.stdout.write(`${JSON.stringify({ result, commandId: id, kind: 'brain.override', payload })}\n`)
+        process.stdout.write(`${toJson({ result, commandId: id, kind: 'brain.override', payload })}\n`)
       } else {
         process.stdout.write(`${result} ${id}\nتم تسجيل الأمر\n`)
       }
