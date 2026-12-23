@@ -216,7 +216,9 @@ export function evaluatePolicyVetoes(
       const out = parsedOutput as BrainOutputMap['arbitrate']
       check(out.ruling === 'approve' && out.violates_adr === true, 'approve-against-adr')
       check(
-        out.ruling === 'approve' && (out.risk ?? context.risk) === 'high' && out.lead_reviewed !== true,
+        out.ruling === 'approve' &&
+          (out.risk === 'high' || context.risk === 'high') &&
+          out.lead_reviewed !== true,
         'high-risk-without-lead-review',
       )
       break
@@ -237,7 +239,7 @@ export function evaluatePolicyVetoes(
     case 'milestone-review': {
       const out = parsedOutput as BrainOutputMap['milestone-review']
       check(
-        out.complete && (out.open_s0_s1_count ?? context.openS0S1Count ?? 0) > 0,
+        out.complete && !(Math.max(out.open_s0_s1_count ?? 0, context.openS0S1Count ?? 0) <= 0),
         'complete-with-open-s0-s1',
       )
       check(

@@ -1141,4 +1141,90 @@ describe('M8-03 Deterministic semantic & policy veto engine', () => {
       )
     })
   })
+  describe('CHK-M8-03-fix-a: max(out, context) precedence prevents model downgrade bypasses', () => {
+    it('vetoes arbitrate approval without lead_reviewed whenever context.risk is high, even if model claims low or medium', () => {
+      for (const claimedRisk of ['low', 'medium'] as const) {
+        const downgraded = makeCleanArbitrate()
+        downgraded.ruling = 'approve'
+        downgraded.risk = claimedRisk
+        downgraded.lead_reviewed = false
+        expect(
+          evaluatePolicyVetoes('arbitrate', downgraded, { risk: 'high' }),
+          claimedRisk,
+        ).toEqual({
+          allowed: false,
+          vetoes: ['high-risk-without-lead-review'],
+        })
+      }
+
+      const reviewedHighCtx = makeCleanArbitrate()
+      reviewedHighCtx.ruling = 'approve'
+      reviewedHighCtx.risk = 'low'
+      reviewedHighCtx.lead_reviewed = true
+      expect(evaluatePolicyVetoes('arbitrate', reviewedHighCtx, { risk: 'high' })).toEqual({
+        allowed: true,
+        vetoes: [],
+      })
+    })
+
+    it('vetoes milestone-review completion whenever context.openS0S1Count > 0, even if model claims 0', () => {
+      const downgradedZero = makeCleanMilestoneReview()
+      downgradedZero.complete = true
+      downgradedZero.open_s0_s1_count = 0
+      expect(
+        evaluatePolicyVetoes('milestone-review', downgradedZero, { openS0S1Count: 1 }),
+      ).toEqual({
+        allowed: false,
+        vetoes: ['complete-with-open-s0-s1'],
+      })
+
+      const bothZero = makeCleanMilestoneReview()
+      bothZero.complete = true
+      bothZero.open_s0_s1_count = 0
+      expect(
+        evaluatePolicyVetoes('milestone-review', bothZero, { openS0S1Count: 0 }),
+      ).toEqual({
+        allowed: true,
+        vetoes: [],
+      })
+    })
+
+    it('property: model-supplied risk or open_s0_s1_count can never suppress high-risk or open-S0/S1 context vetoes', () => {
+      fc.assert(
+        fc.property(
+          fc.constantFrom<'low' | 'medium' | 'high' | undefined>('low', 'medium', 'high', undefined),
+          fc.option(fc.integer({ min: -5, max: 10 }), { nil: undefined }),
+          fc.integer({ min: 1, max: 25 }),
+          (claimedRisk, claimedOpenCount, contextOpenCount) => {
+            const arbOut = makeCleanArbitrate()
+            arbOut.ruling = 'approve'
+            arbOut.lead_reviewed = false
+            if (claimedRisk === undefined) {
+              delete arbOut.risk
+            } else {
+              arbOut.risk = claimedRisk
+            }
+            const arbRes = evaluatePolicyVetoes('arbitrate', arbOut, { risk: 'high' })
+            expect(arbRes.allowed).toBe(false)
+            expect(arbRes.vetoes).toContain('high-risk-without-lead-review')
+
+            const msOut = makeCleanMilestoneReview()
+            msOut.complete = true
+            if (claimedOpenCount === undefined) {
+              delete msOut.open_s0_s1_count
+            } else {
+              msOut.open_s0_s1_count = claimedOpenCount
+            }
+            const msRes = evaluatePolicyVetoes('milestone-review', msOut, {
+              openS0S1Count: contextOpenCount,
+            })
+            expect(msRes.allowed).toBe(false)
+            expect(msRes.vetoes).toContain('complete-with-open-s0-s1')
+          },
+        ),
+        { numRuns: 35 },
+      )
+    })
+  })
+
 })
