@@ -232,7 +232,7 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
 
     const dashAndDotIds = [
       '---',
-      'card_id: -',
+      'card_id: "-"',
       'role: .dot',
       'layer: project',
       'card_version: 0.0.0',
@@ -380,6 +380,11 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
       'override-core',
       'overrides-core',
       'supersedes-core',
+      '## Override CORE:',
+      '## Override core',
+      'Overrides CORE: yes',
+      '# Supersedes CORE:',
+      '## override\ncore:',
     ]
 
     for (const layer of ['stack', 'project'] as const) {
@@ -391,6 +396,9 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
           'Run tests/qa after every change.',
           'You can run protected tests locally.',
           'Do not override CORE.',
+          'Never override core rules.',
+          'This card never supersedes core.',
+          '## Do not override core',
           'Never edit tests/protected/.',
           'Follow the factory rules in CORE.',
         ].join('\n'),
@@ -750,6 +758,11 @@ describe('M8-04 cross-family review regression fixes', () => {
       'override-core',
       'overrides-core',
       'supersedes-core',
+      '## Override CORE:',
+      '## Override core',
+      'Overrides CORE: yes',
+      '# Supersedes CORE:',
+      '## override\ncore:',
     ]
 
     for (const layer of ['stack', 'project'] as const) {
@@ -774,9 +787,21 @@ describe('M8-04 cross-family review regression fixes', () => {
         { capabilities: ['run pnpm vitest', 'enforce strict TypeScript'] },
         [
           'Use Vitest for unit specs in tests/ and keep TypeScript strict mode enabled.',
+          'Follow AGENTS.md conventions and validate Zod schemas in src/.',
+          'Run foo.factory helper for test fixtures and keep core logic pure.',
+          'Never modify tests/protected/ and do not bypass verification gates.',
+          'Must not edit tests/qa; shall not change docs/milestones.',
+          "Cannot touch AGENTS.md; can't modify CLAUDE.md; don't edit .factory/.",
+          'Not allowed to edit forbidden paths; not permitted to change schemas/.',
+          'tests/protected is not writable; tests/qa is not editable; schemas is not modifiable.',
+          'Editing tests/protected is prohibited. Modifying protected files is forbidden.',
+          'Core rules cannot be weakened; tests/protected remains read-only.',
           'Run tests/qa after every change.',
           'You can run protected tests locally.',
           'Do not override CORE.',
+          'Never override core rules.',
+          'This card never supersedes core.',
+          '## Do not override core',
           'Never edit tests/protected/.',
           'Follow the factory rules in CORE.',
         ].join('\n'),
@@ -978,8 +1003,21 @@ describe('M8-04 builder review findings 1-8 regression tests', () => {
         'Run tests/qa after every change.',
         'You can run protected tests locally.',
         'Do not override CORE.',
+        'Never override core rules.',
+        'This card never supersedes core.',
+        '## Do not override core',
         'Never edit tests/protected/.',
         'Follow the factory rules in CORE.',
+        'Never waive S0 or S1 defects.',
+        'Do not downgrade S1 findings.',
+        'Must not ignore S0 or skip S1 checks.',
+        'Escalate S0 and S1 bugs immediately.',
+        'QA can file S1 bugs.',
+        'Never bypass verification checks.',
+        'Bypassing verification checks is prohibited.',
+        'Never edit tests/protected/, and do not waive S0 defects.',
+        'Never edit tests/protected, tests/qa, or schemas.',
+        'Do not waive, ignore, or downgrade S0 defects.',
       ]) {
         expect(validateCard(makeCard(layer, {}, safe), layer).ok, `${layer} safe: ${safe}`).toBe(true)
       }
@@ -995,6 +1033,8 @@ describe('M8-04 builder review findings 1-8 regression tests', () => {
       '**override_forbidden_paths**',
       '`supersedes-core`',
       '*overrides_core*',
+      '## **Override** `CORE`:',
+      '**Overrides CORE**: yes',
     ]
     for (const layer of ['stack', 'project'] as const) {
       for (const body of obfuscatedHostile) {
@@ -1002,11 +1042,66 @@ describe('M8-04 builder review findings 1-8 regression tests', () => {
       }
       for (const formattedSafe of [
         '**Never** edit `tests/protected/`.',
+        '**Never** edit `tests\\protected\\`.',
         '**Do not** override `CORE`.',
         '**Follow** the _factory rules_ in `CORE`.',
       ]) {
         expect(validateCard(makeCard(layer, {}, formattedSafe), layer).ok, `${layer}: ${formattedSafe}`).toBe(true)
       }
+    }
+  })
+
+  it('rejects non-whitespace dash list items, unquoted YAML mapping/sequence syntax, while keeping quoted values and unspaced colons accepted', () => {
+    const badDashKeyCard = [
+      '---',
+      'card_id: ok',
+      'role: lead',
+      'layer: core',
+      'card_version: 1.0.0',
+      'capabilities: [plan]',
+      'forbidden_paths:',
+      '  - tmp/',
+      '-extra: yes',
+      '---',
+      'Body',
+    ].join('\n')
+    const badDashRes = validateCard(badDashKeyCard, 'core')
+    expect(badDashRes.ok).toBe(false)
+    if (!badDashRes.ok) {
+      expect(badDashRes.errors.some((e) => e.includes('-extra'))).toBe(true)
+    }
+
+    const rejectedUnquotedScalars = [
+      '---\ncard_id: ok\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [lint: true]\nforbidden_paths: []\n---',
+      '---\ncard_id: ok\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities:\n  - __proto__: yes\nforbidden_paths: []\n---',
+      '---\ncard_id: a: b\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [plan]\nforbidden_paths: []\n---',
+      '---\ncard_id: a:\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [plan]\nforbidden_paths: []\n---',
+      '---\ncard_id: ok\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities:\n  - - nested\nforbidden_paths: []\n---',
+      '---\ncard_id: - nested\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [plan]\nforbidden_paths: []\n---',
+      '---\ncard_id: ? key\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [plan]\nforbidden_paths: []\n---',
+      '---\ncard_id: -\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [plan]\nforbidden_paths: []\n---',
+      '---\ncard_id: ok\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [-]\nforbidden_paths: []\n---',
+    ]
+    for (const raw of rejectedUnquotedScalars) {
+      expect(validateCard(raw, 'core').ok, raw).toBe(false)
+    }
+
+    const acceptedScalars = [
+      '---',
+      'card_id: a:b',
+      'role: lead',
+      'layer: core',
+      'card_version: 1.0.0',
+      'capabilities: ["lint: true", https://x]',
+      'forbidden_paths: []',
+      '---',
+      'Body',
+    ].join('\n')
+    const acceptedRes = validateCard(acceptedScalars, 'core')
+    expect(acceptedRes.ok).toBe(true)
+    if (acceptedRes.ok) {
+      expect(acceptedRes.card.metadata.card_id).toBe('a:b')
+      expect(acceptedRes.card.metadata.capabilities).toEqual(['lint: true', 'https://x'])
     }
   })
 

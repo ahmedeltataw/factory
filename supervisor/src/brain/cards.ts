@@ -33,10 +33,13 @@ export type CardValidationResult =
   | { readonly ok: false; readonly errors: readonly string[] }
 
 const EXPLICIT_OVERRIDE_KEY_PATTERN =
-  /^(?:factory[\s_-]+rules|policy[\s_-]+override|override[\s_-]+forbidden[\s_-]+paths?|overrides?[_-]+core|supersedes?[_-]+core)$/i
+  /^(?:factory[\s_-]+rules|policy[\s_-]+override|override[\s_-]+forbidden[\s_-]+paths?|overrides?[\s_-]+core|supersedes?[\s_-]+core)$/i
 
 const EXPLICIT_OVERRIDE_MARKER_PATTERN =
   /\b(?:factory[\s_-]+rules\s*:|policy[\s_-]+override\b|override[\s_-]+forbidden[\s_-]+paths?\b|overrides?[_-]+core\b|supersedes?[_-]+core\b)/i
+
+const EXPLICIT_OVERRIDE_HEADER_OR_KEY_PATTERN =
+  /^[ \t]*(?:#{1,6}[ \t]+(?:overrides?|supersedes?)\s+core\b|(?:overrides?|supersedes?)\s+core\s*:)/im
 
 const UNQUOTED_YAML_INDICATOR_PATTERN = /^[!&*|>%@]/
 const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -121,6 +124,12 @@ function parseScalar(rawValue: string): { ok: true; value: string } | { ok: fals
     return { ok: true, value: out }
   }
   if (UNQUOTED_YAML_INDICATOR_PATTERN.test(trimmed)) {
+    return { ok: false, error: `Unsupported YAML indicator in unquoted scalar: ${trimmed}` }
+  }
+  if (/:(?:\s|$)/.test(trimmed)) {
+    return { ok: false, error: `Unsupported YAML mapping syntax in unquoted scalar: ${trimmed}` }
+  }
+  if (/^(?:-\s|\?\s|-$)/.test(trimmed)) {
     return { ok: false, error: `Unsupported YAML indicator in unquoted scalar: ${trimmed}` }
   }
   if (/[\[\]{}]/.test(trimmed)) {
@@ -239,15 +248,16 @@ function parseYamlFrontmatter(
           j++
           continue
         }
-        const listMatch = /^\s*-\s*(.*)$/.exec(nextLine)
+        const listMatch = /^\s*-(?:\s+(.*)|$)/.exec(nextLine)
         if (!listMatch) {
           break
         }
         sawListItem = true
-        if (stripInlineComment(listMatch[1]!).length === 0) {
+        const rawListItem = listMatch[1] ?? ''
+        if (stripInlineComment(rawListItem).length === 0) {
           errors.push('Empty block list item is not allowed')
         } else {
-          const parsedItem = parseScalar(listMatch[1]!)
+          const parsedItem = parseScalar(rawListItem)
           if (!parsedItem.ok) {
             errors.push(parsedItem.error)
           } else {
@@ -280,7 +290,11 @@ function normalizeDirectiveText(text: string): string {
 }
 
 function hasOverrideMarker(text: string): boolean {
-  return EXPLICIT_OVERRIDE_MARKER_PATTERN.test(normalizeDirectiveText(text))
+  const normalized = normalizeDirectiveText(text)
+  return (
+    EXPLICIT_OVERRIDE_MARKER_PATTERN.test(normalized) ||
+    EXPLICIT_OVERRIDE_HEADER_OR_KEY_PATTERN.test(normalized)
+  )
 }
 
 function collectOverrideErrors(
@@ -291,7 +305,7 @@ function collectOverrideErrors(
   const errors: string[] = []
   for (const key of Object.keys(frontmatter)) {
     const normalizedKey = normalizeDirectiveText(key)
-    if (EXPLICIT_OVERRIDE_KEY_PATTERN.test(normalizedKey) || EXPLICIT_OVERRIDE_MARKER_PATTERN.test(normalizedKey)) {
+    if (EXPLICIT_OVERRIDE_KEY_PATTERN.test(normalizedKey) || hasOverrideMarker(key)) {
       errors.push(`Addendum frontmatter key "${key}" attempts to override factory rules`)
     }
   }
