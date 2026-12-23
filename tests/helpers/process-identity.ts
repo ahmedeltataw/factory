@@ -35,8 +35,8 @@ function resolveDeadline(
 /**
  * Probes process existence.
  * Returns 'absent' ONLY when process.kill(pid, 0) confirms no such process (ESRCH).
- * Returns 'present' when the process exists.
- * Any other error (e.g. EPERM or invalid arguments) is thrown (never treated as death/absence).
+ * Returns 'present' when the process exists, also when access to it is denied (EPERM).
+ * Any other error (e.g. invalid arguments) is thrown (never treated as death/absence).
  */
 export function probePid(pid: number): 'absent' | 'present' {
   if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) {
@@ -49,6 +49,8 @@ export function probePid(pid: number): 'absent' | 'present' {
     if ((err as NodeJS.ErrnoException)?.code === 'ESRCH') {
       return 'absent'
     }
+    // The process exists but refuses the probe; Windows does this while a process terminates.
+    if ((err as NodeJS.ErrnoException)?.code === 'EPERM') return 'present'
     throw err
   }
 }

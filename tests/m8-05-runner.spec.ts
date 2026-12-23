@@ -560,6 +560,63 @@ describe('M8-05 deterministic repair and triggers', () => {
     expect(repairJsonOutput(raw)).toBe('{"a": 1, "msg": "example {}"}')
   })
 
+  it.each([
+    ['repair', [{ ok: true, rawOutput: 'bad' }]],
+    ['primary outage', [unavailable]],
+  ] as [string, BrainPortInvokeResult[]][])('CHK-M8-05-b refuses the retry when a concurrent caller stored its family first (%s)', async (_label, rivalSteps) => {
+    const input = request()
+    let calls = 0
+    // The rival uses the swapped families and dies before its own retry, while this caller still awaits its primary.
+    const port = { async invoke() {
+      calls++
+      let step = 0
+      await expect(runBrainCall(db, null, { invoke() {
+        const result = rivalSteps[step++]
+        if (result === undefined) throw new LeaseLostError('rival stopped')
+        return result
+      } }, { ...input, primaryModel: { ...retry, family: ' GEMINI ' }, retryModel: primary })).rejects.toBeInstanceOf(LeaseLostError)
+      return invalid
+    } }
+    await expect(runBrainCall(db, null, port, input)).rejects.toThrow('same-family-retry-forbidden')
+    expect(calls).toBe(1)
+    expect(db.prepare('SELECT status FROM brain_calls').get()?.status).toBe('pending')
+    expect(db.prepare('SELECT DISTINCT model_family AS family FROM brain_call_attempts').all()).toEqual([{ family: ' GEMINI ' }])
+  })
+
+  it('CHK-M8-05-a uses the real clock and an empty memory list when the caller gives neither', async () => {
+    const { now: _now, memoryQueryIds: _ids, ...input } = request()
+    const before = new Date().toISOString()
+    const result = await runBrainCall(db, null, new FakeBrainPort([valid()]), input)
+    const after = new Date().toISOString()
+    expect(result.memoryQueryIds).toEqual([])
+    for (const stamp of [result.startedAt, result.endedAt, result.attempts[0]!.startedAt, result.attempts[0]!.endedAt]) {
+      expect(stamp >= before && stamp <= after, stamp).toBe(true)
+    }
+  })
+
+  it.each([null, 7, {}, { ok: 'true', rawOutput: '{}' }, { ok: false }, { ok: false, errorDetail: 1 }, { ok: 1, errorDetail: 'x' }])(
+    'CHK-M8-05-c names a malformed provider result %j', async (malformed) => {
+      const port = { invoke: () => malformed as unknown as BrainPortInvokeResult }
+      const result = await runBrainCall(db, null, port, { ...request(), retryModel: null })
+      expect(result.attempts[0]!.errorDetail).toBe('invalid-brain-port-result')
+    })
+
+  it.each([
+    ['[note] {"a": 1}', '{"a": 1}'],
+    ['see [1], [2]: {"a": [1, 2,],}', '{"a": [1, 2]}'],
+    ['stray ] then {"a": 1}', '{"a": 1}'],
+    ['{"a": "q\\" }", "b": 1,}', '{"a": "q\\" }", "b": 1}'],
+    ['{"a": "x\\\\", "b": ",}",}', '{"a": "x\\\\", "b": ",}"}'],
+  ])('CHK-M8-05-b finds the object after brackets and across escapes in %j', (raw, expected) => {
+    expect(repairJsonOutput(raw)).toBe(expected)
+  })
+
+  it('CHK-M8-05-a hashes output with every line-ending form normalized', async () => {
+    const rawOutput = 'a\rb\r\nc'
+    const result = await runBrainCall(db, null, new FakeBrainPort([{ ok: true, rawOutput }]), { ...request(), retryModel: null })
+    expect(result.attempts[0]!.outputHash).toBe(createHash('sha256').update('a\nb\nc').digest('hex'))
+  })
+
   it('CHK-M8-05-d rejects null rather than applying defaults', () => {
     expect(() => deriveBrainIdempotencyKey({
       projectId: 'project', callType: 'answer', triggerKind: 'question', targetKey: 'task', triggerVersion: null,
