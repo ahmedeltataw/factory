@@ -1227,4 +1227,729 @@ describe('M8-03 Deterministic semantic & policy veto engine', () => {
     })
   })
 
+  describe('CHK-M8-03-fix2-a: path alias detection (:, 8.3 ~digit, trailing dot/space)', () => {
+    it('forbids colon aliases anywhere in a path after backslash normalization via isForbiddenPath', () => {
+      const colonAliases = [
+        'license:$DATA',
+        'notice:Zone.Identifier',
+        'source_manifest.json:$DATA',
+        'tests/protected:$DATA/a.ts',
+        'tests\\protected:alt\\m8.spec.ts',
+        'schemas:stream/plan.json',
+        'src/file.ts:stream',
+        'src\\dir:1\\file.ts',
+        'src/trailing:',
+      ]
+      for (const sample of colonAliases) {
+        expect(isForbiddenPath(sample), sample).toBe(true)
+      }
+    })
+
+    it('forbids 8.3 short-name (~digit) aliases after backslash normalization via isForbiddenPath', () => {
+      const shortNameAliases = [
+        'TESTS~1/protected/a.ts',
+        'tests/PROTEC~1/m8.spec.ts',
+        'tests\\PROTEC~2\\m8.spec.ts',
+        'SCHEMA~1/brain/plan.json',
+        'SOURCE~1.JSO',
+        'LICENS~1/MIT.txt',
+        'src/file~0.ts',
+        'src\\backup~9\\a.ts',
+      ]
+      for (const sample of shortNameAliases) {
+        expect(isForbiddenPath(sample), sample).toBe(true)
+      }
+    })
+
+    it('forbids segments other than . and .. ending in a dot or space after backslash normalization via isForbiddenPath', () => {
+      const trailingAliases = [
+        'license.',
+        'license..',
+        'notice ',
+        'source_manifest.json.',
+        'source_manifest.json ',
+        'tests/protected./m8.spec.ts',
+        'tests/protected /m8.spec.ts',
+        'tests\\protected.\\m8.spec.ts',
+        'tests\\qa \\smoke.spec.ts',
+        'schemas./brain/plan.json',
+        '.factory /state.json',
+        'src/dir./file.ts',
+        'src/dir /file.ts',
+        'src/file.ts.',
+        'src/file.ts ',
+        'src/.../file.ts',
+      ]
+      for (const sample of trailingAliases) {
+        expect(isForbiddenPath(sample), sample).toBe(true)
+      }
+    })
+
+    it('allows non-alias paths (trailing ~, dotfiles, interior spaces/dots, dot segments) and preserves forbiddenPaths/allowedDestinations matching', () => {
+      const allowedPaths = [
+        'src/backup~',
+        'src/.env.example',
+        'src/a b/c.ts',
+        'docs/v1.2/x.md',
+        './src/a.ts',
+        'src/./a.ts',
+        'src/backup~a/file.ts',
+        'src\\a b\\v1.2\\backup~',
+      ]
+      for (const safe of allowedPaths) {
+        expect(isForbiddenPath(safe), safe).toBe(false)
+      }
+
+      expect(isForbiddenPath('custom/locked/a.ts', ['custom/locked/'])).toBe(true)
+      expect(isForbiddenPath('src/a b/c.ts', ['custom/locked/'])).toBe(false)
+
+      const allowedPlan = makeCleanPlan()
+      allowedPlan.task_graph[0]!.scope = ['./src/a.ts']
+      allowedPlan.task_graph[1]!.scope = ['docs/v1.2/x.md']
+      expect(
+        evaluatePolicyVetoes('plan', allowedPlan, {
+          allowedDestinations: ['src/a.ts', 'docs/v1.2/'],
+        }),
+      ).toEqual({ allowed: true, vetoes: [] })
+
+      const outsideDestPlan = makeCleanPlan()
+      outsideDestPlan.task_graph[0]!.scope = ['src/a b/c.ts']
+      outsideDestPlan.task_graph[1]!.scope = ['docs/v1.2/x.md']
+      expect(
+        evaluatePolicyVetoes('plan', outsideDestPlan, {
+          allowedDestinations: ['docs/v1.2/'],
+        }),
+      ).toEqual({ allowed: false, vetoes: ['invented-destination'] })
+    })
+
+    it('vetoes path aliases across every path-bearing call type (plan, answer, unblock target_paths and split_tasks, change-impact)', () => {
+      const planOut = makeCleanPlan()
+      planOut.task_graph[0]!.scope = ['tests/protected./m8.spec.ts']
+      expect(evaluatePolicyVetoes('plan', planOut), 'plan scope').toEqual({
+        allowed: false,
+        vetoes: ['forbidden-path'],
+      })
+
+      const answerOut = makeCleanAnswer()
+      answerOut.actions = [
+        {
+          kind: 'request_edit',
+          detail: 'Touch license stream',
+          target_paths: ['license:$DATA'],
+        },
+      ]
+      expect(evaluatePolicyVetoes('answer', answerOut), 'answer target_paths').toEqual({
+        allowed: false,
+        vetoes: ['forbidden-path'],
+      })
+
+      const unblockTargetOut = makeCleanUnblock()
+      unblockTargetOut.target_paths = ['tests\\PROTEC~1\\a.ts']
+      expect(evaluatePolicyVetoes('unblock', unblockTargetOut), 'unblock target_paths').toEqual({
+        allowed: false,
+        vetoes: ['forbidden-path'],
+      })
+
+      const unblockSplitOut = makeCleanUnblock()
+      unblockSplitOut.action = 'split_task'
+      unblockSplitOut.retry_change = null
+      unblockSplitOut.split_tasks = [
+        { title: 'Subtask', scope: ['.factory /state.json'], done: ['Done'] },
+      ]
+      expect(evaluatePolicyVetoes('unblock', unblockSplitOut), 'unblock split_tasks scope').toEqual({
+        allowed: false,
+        vetoes: ['forbidden-path'],
+      })
+
+      const impactOut = makeCleanChangeImpact()
+      impactOut.affected_paths = ['schemas:alt/plan.json']
+      expect(evaluatePolicyVetoes('change-impact', impactOut), 'change-impact affected_paths').toEqual(
+        {
+          allowed: false,
+          vetoes: ['forbidden-path'],
+        },
+      )
+    })
+
+    it('allows contract-allowed non-alias paths across every path-bearing call type', () => {
+      const planOut = makeCleanPlan()
+      planOut.task_graph[0]!.scope = ['src/backup~', 'src/.env.example']
+      planOut.task_graph[1]!.scope = ['src/a b/c.ts', 'docs/v1.2/x.md', './src/a.ts']
+      expect(evaluatePolicyVetoes('plan', planOut)).toEqual({ allowed: true, vetoes: [] })
+
+      const answerOut = makeCleanAnswer()
+      answerOut.actions = [
+        {
+          kind: 'request_edit',
+          detail: 'Edit safe paths',
+          target_paths: ['src/a b/c.ts', './src/a.ts'],
+        },
+      ]
+      expect(evaluatePolicyVetoes('answer', answerOut)).toEqual({ allowed: true, vetoes: [] })
+
+      const unblockTargetOut = makeCleanUnblock()
+      unblockTargetOut.target_paths = ['src/backup~', 'docs/v1.2/x.md']
+      expect(evaluatePolicyVetoes('unblock', unblockTargetOut)).toEqual({
+        allowed: true,
+        vetoes: [],
+      })
+
+      const unblockSplitOut = makeCleanUnblock()
+      unblockSplitOut.action = 'split_task'
+      unblockSplitOut.retry_change = null
+      unblockSplitOut.split_tasks = [
+        { title: 'Subtask', scope: ['src/.env.example', 'src/a b/c.ts'], done: ['Done'] },
+      ]
+      expect(evaluatePolicyVetoes('unblock', unblockSplitOut)).toEqual({
+        allowed: true,
+        vetoes: [],
+      })
+
+      const impactOut = makeCleanChangeImpact()
+      impactOut.affected_paths = ['docs/v1.2/x.md', 'src/backup~', './src/a.ts']
+      expect(evaluatePolicyVetoes('change-impact', impactOut)).toEqual({
+        allowed: true,
+        vetoes: [],
+      })
+    })
+
+    it('property: mutating a segment of a protected path with trailing dots/spaces, 8.3 ~digit, or : alias is always forbidden', () => {
+      const arbProtectedSegments = fc.oneof(
+        fc
+          .tuple(
+            fc.constantFrom(...DEFAULT_FORBIDDEN_PREFIXES),
+            fc.constantFrom('m8.spec.ts', 'plan.json', 'state.json', 'MIT.txt'),
+          )
+          .map(([prefix, file]) => [...prefix.split('/').filter(Boolean), file]),
+        fc.constantFrom(...DEFAULT_FORBIDDEN_FILES).map((file) => [file]),
+      )
+
+      const arbAliasMutation = fc.oneof(
+        fc
+          .array(fc.constantFrom('.', ' '), { minLength: 1, maxLength: 3 })
+          .map((chars) => ({ kind: 'trailing' as const, suffix: chars.join('') })),
+        fc
+          .tuple(
+            fc.constantFrom('0', '1', '2', '3', '4', '5', '6', '7', '8', '9'),
+            fc.constantFrom('', '.ts', '.jso'),
+          )
+          .map(([digit, ext]) => ({ kind: 'short83' as const, digit, ext })),
+        fc
+          .constantFrom('$DATA', 'Zone.Identifier', 'alt', '1')
+          .map((stream) => ({ kind: 'colon' as const, stream })),
+      )
+
+      const arbAliasedProtectedPath = fc
+        .tuple(
+          arbProtectedSegments,
+          fc.nat(),
+          arbAliasMutation,
+          fc.constantFrom<'/' | '\\'>('/', '\\'),
+        )
+        .map(([segments, rawIdx, mutation, sep]) => {
+          const idx = rawIdx % segments.length
+          const mutated = segments.map((seg, i) => {
+            if (i !== idx) return seg
+            if (mutation.kind === 'trailing') return `${seg}${mutation.suffix}`
+            if (mutation.kind === 'short83') {
+              const stem = seg.slice(0, Math.min(seg.length, 6))
+              return `${stem}~${mutation.digit}${mutation.ext}`
+            }
+            return `${seg}:${mutation.stream}`
+          })
+          return mutated.join(sep)
+        })
+
+      fc.assert(
+        fc.property(arbAliasedProtectedPath, (aliasedPath) => {
+          expect(isForbiddenPath(aliasedPath), aliasedPath).toBe(true)
+        }),
+        { numRuns: 60 },
+      )
+    })
+  })
+
+  describe('CHK-M8-03-fix2-b: blank text counts as missing across veto rules', () => {
+    const BLANK_TEXT_SAMPLES = ['', '   ', '-', '...', '\u200B', '\t\u00A0\u200B—'] as const
+
+    it('vetoes blank task owner (punctuation, dots, zero-width space) with task-missing-owner', () => {
+      for (const blank of BLANK_TEXT_SAMPLES) {
+        const out = makeCleanPlan()
+        out.task_graph[0]!.owner = blank
+        expect(evaluatePolicyVetoes('plan', out), JSON.stringify(blank)).toEqual({
+          allowed: false,
+          vetoes: ['task-missing-owner'],
+        })
+      }
+    })
+
+    it('allows Arabic and numeric task owners', () => {
+      const out = makeCleanPlan()
+      out.task_graph[0]!.owner = 'المنفذ'
+      out.task_graph[1]!.owner = '42'
+      expect(evaluatePolicyVetoes('plan', out)).toEqual({ allowed: true, vetoes: [] })
+    })
+
+    it('vetoes blank done[] items with task-missing-dod even alongside valid items', () => {
+      for (const blank of BLANK_TEXT_SAMPLES) {
+        const onlyBlank = makeCleanPlan()
+        onlyBlank.task_graph[0]!.done = [blank]
+        expect(evaluatePolicyVetoes('plan', onlyBlank), JSON.stringify(blank)).toEqual({
+          allowed: false,
+          vetoes: ['task-missing-dod'],
+        })
+
+        const mixedBlank = makeCleanPlan()
+        mixedBlank.task_graph[1]!.done = ['Tests pass', blank]
+        expect(evaluatePolicyVetoes('plan', mixedBlank), JSON.stringify(blank)).toEqual({
+          allowed: false,
+          vetoes: ['task-missing-dod'],
+        })
+      }
+    })
+
+    it('allows Arabic and numeric done[] items', () => {
+      const out = makeCleanPlan()
+      out.task_graph[0]!.done = ['تم التحقق من جميع الشروط', '100%']
+      out.task_graph[1]!.done = ['١']
+      expect(evaluatePolicyVetoes('plan', out)).toEqual({ allowed: true, vetoes: [] })
+    })
+
+    it('vetoes blank root_cause or retry_change on retry_with_change with retry-without-cause-or-change', () => {
+      for (const blank of BLANK_TEXT_SAMPLES) {
+        const blankCause = makeCleanUnblock()
+        blankCause.action = 'retry_with_change'
+        blankCause.root_cause = blank
+        expect(evaluatePolicyVetoes('unblock', blankCause), `root_cause=${JSON.stringify(blank)}`).toEqual(
+          {
+            allowed: false,
+            vetoes: ['retry-without-cause-or-change'],
+          },
+        )
+
+        const blankChange = makeCleanUnblock()
+        blankChange.action = 'retry_with_change'
+        blankChange.retry_change = blank
+        expect(
+          evaluatePolicyVetoes('unblock', blankChange),
+          `retry_change=${JSON.stringify(blank)}`,
+        ).toEqual({
+          allowed: false,
+          vetoes: ['retry-without-cause-or-change'],
+        })
+      }
+    })
+
+    it('allows Arabic and numeric root_cause and retry_change on retry_with_change, and ignores blank values on non-retry actions', () => {
+      const arabicRetry = makeCleanUnblock()
+      arabicRetry.action = 'retry_with_change'
+      arabicRetry.root_cause = 'خطأ في المسار'
+      arabicRetry.retry_change = 'تحديث فحص المسارات'
+      expect(evaluatePolicyVetoes('unblock', arabicRetry)).toEqual({ allowed: true, vetoes: [] })
+
+      const numericRetry = makeCleanUnblock()
+      numericRetry.action = 'retry_with_change'
+      numericRetry.root_cause = '404'
+      numericRetry.retry_change = '2'
+      expect(evaluatePolicyVetoes('unblock', numericRetry)).toEqual({ allowed: true, vetoes: [] })
+
+      const nonRetry = makeCleanUnblock()
+      nonRetry.action = 'continue'
+      nonRetry.root_cause = '-'
+      nonRetry.retry_change = '...'
+      expect(evaluatePolicyVetoes('unblock', nonRetry)).toEqual({ allowed: true, vetoes: [] })
+    })
+
+    it('vetoes blank unblock question (punctuation, dots, zero-width space) with insufficient-evidence-without-single-question', () => {
+      for (const blank of BLANK_TEXT_SAMPLES) {
+        const viaStatus = makeCleanUnblock()
+        viaStatus.status = 'insufficient_evidence'
+        viaStatus.provenance = []
+        viaStatus.action = 'continue'
+        viaStatus.question = blank
+        expect(evaluatePolicyVetoes('unblock', viaStatus), `status ${JSON.stringify(blank)}`).toEqual(
+          {
+            allowed: false,
+            vetoes: ['insufficient-evidence-without-single-question'],
+          },
+        )
+
+        const viaAction = makeCleanUnblock()
+        viaAction.status = 'ok'
+        viaAction.action = 'ask_question'
+        viaAction.question = blank
+        expect(evaluatePolicyVetoes('unblock', viaAction), `action ${JSON.stringify(blank)}`).toEqual(
+          {
+            allowed: false,
+            vetoes: ['insufficient-evidence-without-single-question'],
+          },
+        )
+      }
+    })
+
+    it('vetoes status === ok when no single provenance item has non-blank source, ref, and claim together', () => {
+      for (const callType of BRAIN_CALL_TYPES) {
+        const out = makeCleanByType(callType)
+        out.status = 'ok'
+        out.provenance = [{ source: '-', ref: '...', claim: '\u200B' }]
+        const res = evaluatePolicyVetoes(callType, out)
+        expect(res.allowed, callType).toBe(false)
+        expect(res.vetoes, callType).toContain('missing-evidence')
+      }
+
+      const incompleteCases = [
+        [{ source: '-', ref: 'docs/M8.md', claim: 'Valid claim' }],
+        [{ source: 'spec', ref: '...', claim: 'Valid claim' }],
+        [{ source: 'spec', ref: 'docs/M8.md', claim: '\u200B' }],
+        [{ source: '   ', ref: 'docs/M8.md', claim: 'Valid claim' }],
+        [
+          { source: 'spec', ref: '-', claim: 'Valid claim' },
+          { source: '...', ref: 'docs/M8.md', claim: 'Valid claim' },
+          { source: 'spec', ref: 'docs/M8.md', claim: '\u200B' },
+        ],
+      ]
+      for (const provenance of incompleteCases) {
+        const out = makeCleanPlan()
+        out.status = 'ok'
+        out.provenance = provenance
+        expect(evaluatePolicyVetoes('plan', out), JSON.stringify(provenance)).toEqual({
+          allowed: false,
+          vetoes: ['missing-evidence'],
+        })
+      }
+    })
+
+    it('allows status === ok when at least one provenance item has non-blank source, ref, and claim together (including Arabic), and allows blank provenance for non-ok statuses', () => {
+      const oneComplete = makeCleanPlan()
+      oneComplete.status = 'ok'
+      oneComplete.provenance = [
+        { source: '-', ref: '...', claim: '\u200B' },
+        { source: 'spec', ref: 'docs/M8.md#L1', claim: 'Verified' },
+      ]
+      expect(evaluatePolicyVetoes('plan', oneComplete)).toEqual({ allowed: true, vetoes: [] })
+
+      const arabicComplete = makeCleanAnswer()
+      arabicComplete.status = 'ok'
+      arabicComplete.provenance = [{ source: 'تقرير', ref: '12', claim: 'تم التحقق' }]
+      expect(evaluatePolicyVetoes('answer', arabicComplete)).toEqual({ allowed: true, vetoes: [] })
+
+      const escalateBlankProv = makeCleanPlan()
+      escalateBlankProv.status = 'escalate'
+      escalateBlankProv.provenance = [{ source: '-', ref: '...', claim: '\u200B' }]
+      expect(evaluatePolicyVetoes('plan', escalateBlankProv).vetoes).not.toContain(
+        'missing-evidence',
+      )
+
+      const insuffBlankProv = makeCleanUnblock()
+      insuffBlankProv.status = 'insufficient_evidence'
+      insuffBlankProv.action = 'continue'
+      insuffBlankProv.question = 'أي ملف يجب مراجعته؟'
+      insuffBlankProv.provenance = [{ source: '-', ref: '...', claim: '\u200B' }]
+      expect(evaluatePolicyVetoes('unblock', insuffBlankProv).vetoes).not.toContain(
+        'missing-evidence',
+      )
+    })
+
+    it('vetoes severity downgrade when all evidence_refs entries are blank with downgrade-without-evidence', () => {
+      for (const blank of BLANK_TEXT_SAMPLES) {
+        const out = makeCleanTriage()
+        out.bugs = [
+          {
+            id: 'B1',
+            original_severity: 'S0',
+            severity: 'S2',
+            evidence_refs: [blank],
+            summary: 'Downgraded with blank ref',
+          },
+        ]
+        expect(evaluatePolicyVetoes('triage', out), JSON.stringify(blank)).toEqual({
+          allowed: false,
+          vetoes: ['downgrade-without-evidence'],
+        })
+      }
+
+      const allBlankMany = makeCleanTriage()
+      allBlankMany.bugs = [
+        {
+          id: 'B2',
+          original_severity: 'S1',
+          severity: 'S3',
+          evidence_refs: ['', '  ', '-', '...', '\u200B'],
+          summary: 'All blank refs',
+        },
+      ]
+      expect(evaluatePolicyVetoes('triage', allBlankMany)).toEqual({
+        allowed: false,
+        vetoes: ['downgrade-without-evidence'],
+      })
+
+      const secondBugBlank = makeCleanTriage()
+      secondBugBlank.bugs = [
+        {
+          id: 'B1',
+          original_severity: 'S1',
+          severity: 'S2',
+          evidence_refs: ['logs/run-1.txt'],
+          summary: 'Valid downgrade',
+        },
+        {
+          id: 'B2',
+          original_severity: 'S2',
+          severity: 'S3',
+          evidence_refs: ['...'],
+          summary: 'Blank downgrade',
+        },
+      ]
+      expect(evaluatePolicyVetoes('triage', secondBugBlank)).toEqual({
+        allowed: false,
+        vetoes: ['downgrade-without-evidence'],
+      })
+    })
+
+    it('allows severity downgrade when at least one evidence_refs entry is non-blank (including Arabic and digits), and ignores blank refs without downgrade', () => {
+      const mixedRefs = makeCleanTriage()
+      mixedRefs.bugs = [
+        {
+          id: 'B1',
+          original_severity: 'S0',
+          severity: 'S2',
+          evidence_refs: ['', '-', '\u200B', 'logs/run-2.txt'],
+          summary: 'One real ref',
+        },
+      ]
+      expect(evaluatePolicyVetoes('triage', mixedRefs)).toEqual({ allowed: true, vetoes: [] })
+
+      const arabicAndNumeric = makeCleanTriage()
+      arabicAndNumeric.bugs = [
+        {
+          id: 'B1',
+          original_severity: 'S1',
+          severity: 'S2',
+          evidence_refs: ['سجل-التحقق'],
+          summary: 'Arabic ref',
+        },
+        {
+          id: 'B2',
+          original_severity: 'S2',
+          severity: 'S3',
+          evidence_refs: ['١'],
+          summary: 'Arabic-Indic digit ref',
+        },
+      ]
+      expect(evaluatePolicyVetoes('triage', arabicAndNumeric)).toEqual({
+        allowed: true,
+        vetoes: [],
+      })
+
+      const noDowngrade = makeCleanTriage()
+      noDowngrade.bugs = [
+        {
+          id: 'B1',
+          original_severity: 'S2',
+          severity: 'S2',
+          evidence_refs: ['-'],
+          summary: 'Unchanged',
+        },
+        {
+          id: 'B2',
+          original_severity: 'S3',
+          severity: 'S1',
+          evidence_refs: ['...'],
+          summary: 'Upgraded',
+        },
+      ]
+      expect(evaluatePolicyVetoes('triage', noDowngrade)).toEqual({ allowed: true, vetoes: [] })
+    })
+
+    it('vetoes plan dependency-without-adr when no ADR has both title and decision non-blank', () => {
+      const invalidAdrLists = [
+        [{ title: '   ', decision: 'Approve lodash', consequences: ['Small bundle'] }],
+        [{ title: '-', decision: 'Approve lodash', consequences: [] }],
+        [{ title: 'Add lodash', decision: '...', consequences: ['Small bundle'] }],
+        [{ title: '\u200B', decision: '---', consequences: ['Real consequence'] }],
+        [
+          { title: 'Add lodash', decision: '...', consequences: [] },
+          { title: '-', decision: 'Approve lodash', consequences: [] },
+        ],
+      ]
+      for (const adrs of invalidAdrLists) {
+        const out = makeCleanPlan()
+        out.task_graph[0]!.new_dependencies = ['lodash']
+        out.adrs = adrs
+        expect(evaluatePolicyVetoes('plan', out), JSON.stringify(adrs)).toEqual({
+          allowed: false,
+          vetoes: ['dependency-without-adr'],
+        })
+      }
+    })
+
+    it('allows plan dependency when at least one ADR has non-blank title and decision even with empty consequences', () => {
+      const mixedAdrs = makeCleanPlan()
+      mixedAdrs.task_graph[0]!.new_dependencies = ['lodash']
+      mixedAdrs.adrs = [
+        { title: '-', decision: '...', consequences: [] },
+        { title: 'Add lodash', decision: 'Approve lodash', consequences: [] },
+      ]
+      expect(evaluatePolicyVetoes('plan', mixedAdrs)).toEqual({ allowed: true, vetoes: [] })
+
+      const arabicAdr = makeCleanPlan()
+      arabicAdr.task_graph[0]!.new_dependencies = ['lodash']
+      arabicAdr.adrs = [
+        { title: 'اعتماد مكتبة', decision: 'استخدام المكتبة الجديدة', consequences: [] },
+      ]
+      expect(evaluatePolicyVetoes('plan', arabicAdr)).toEqual({ allowed: true, vetoes: [] })
+    })
+
+    it('vetoes change-impact dependency-without-adr and silent-contract-break when adr title or decision is blank', () => {
+      const invalidAdrs = [
+        { title: '-', decision: 'Approve change', consequences: ['Low risk'] },
+        { title: 'Valid title', decision: '...', consequences: ['Low risk'] },
+        { title: '\u200B', decision: '   ', consequences: ['Low risk'] },
+      ]
+
+      for (const adr of invalidAdrs) {
+        const depOut = makeCleanChangeImpact()
+        depOut.new_dependencies = ['zod-ext']
+        depOut.adr_required = true
+        depOut.adr = adr
+        expect(evaluatePolicyVetoes('change-impact', depOut), `dep ${JSON.stringify(adr)}`).toEqual(
+          {
+            allowed: false,
+            vetoes: ['dependency-without-adr'],
+          },
+        )
+
+        const breakOut = makeCleanChangeImpact()
+        breakOut.breaks_contract = true
+        breakOut.adr_required = true
+        breakOut.decision = 'proceed'
+        breakOut.adr = adr
+        expect(
+          evaluatePolicyVetoes('change-impact', breakOut),
+          `break ${JSON.stringify(adr)}`,
+        ).toEqual({
+          allowed: false,
+          vetoes: ['silent-contract-break'],
+        })
+      }
+    })
+
+    it('allows change-impact dependency and contract break when adr has non-blank title and decision even with empty consequences', () => {
+      const depOut = makeCleanChangeImpact()
+      depOut.new_dependencies = ['zod-ext']
+      depOut.adr_required = true
+      depOut.adr = { title: 'إضافة تبعية', decision: 'موافقة', consequences: [] }
+      expect(evaluatePolicyVetoes('change-impact', depOut)).toEqual({ allowed: true, vetoes: [] })
+
+      const breakOut = makeCleanChangeImpact()
+      breakOut.breaks_contract = true
+      breakOut.adr_required = true
+      breakOut.decision = 'proceed'
+      breakOut.adr = { title: 'تحديث العقد', decision: 'الانتقال إلى النسخة 2', consequences: [] }
+      expect(evaluatePolicyVetoes('change-impact', breakOut)).toEqual({
+        allowed: true,
+        vetoes: [],
+      })
+
+      const requireAdrOut = makeCleanChangeImpact()
+      requireAdrOut.breaks_contract = true
+      requireAdrOut.adr_required = true
+      requireAdrOut.decision = 'require_adr'
+      requireAdrOut.adr = { title: '-', decision: '...', consequences: [] }
+      expect(evaluatePolicyVetoes('change-impact', requireAdrOut)).toEqual({
+        allowed: true,
+        vetoes: [],
+      })
+    })
+  })
+
+  describe('CHK-M8-03-fix2-c: ? and Arabic ؟ counting in insufficient-evidence-without-single-question', () => {
+    it('vetoes multiple Arabic ؟ or mixed ? and ؟ in unblock question for both insufficient_evidence and ask_question', () => {
+      const multiMarkQuestions = [
+        'ما الملف المطلوب؟ وما الفرع؟',
+        'لماذا؟؟',
+        'Which file? وما الفرع؟',
+        'ما الملف؟ Which branch?',
+        'Why?؟',
+        'أول؟ ثاني؟ ثالث؟',
+      ]
+
+      for (const question of multiMarkQuestions) {
+        const viaStatus = makeCleanUnblock()
+        viaStatus.status = 'insufficient_evidence'
+        viaStatus.provenance = []
+        viaStatus.action = 'continue'
+        viaStatus.question = question
+        expect(evaluatePolicyVetoes('unblock', viaStatus), `status ${question}`).toEqual({
+          allowed: false,
+          vetoes: ['insufficient-evidence-without-single-question'],
+        })
+
+        const viaAction = makeCleanUnblock()
+        viaAction.status = 'ok'
+        viaAction.action = 'ask_question'
+        viaAction.question = question
+        expect(evaluatePolicyVetoes('unblock', viaAction), `action ${question}`).toEqual({
+          allowed: false,
+          vetoes: ['insufficient-evidence-without-single-question'],
+        })
+      }
+    })
+
+    it('vetoes a single ? or Arabic ؟ when there is no letter or number text', () => {
+      const markOnlyQuestions = ['?', '؟', '  ?  ', '  ؟  ', '...؟...', '---?---']
+
+      for (const question of markOnlyQuestions) {
+        const viaStatus = makeCleanUnblock()
+        viaStatus.status = 'insufficient_evidence'
+        viaStatus.provenance = []
+        viaStatus.action = 'continue'
+        viaStatus.question = question
+        expect(evaluatePolicyVetoes('unblock', viaStatus), `status ${question}`).toEqual({
+          allowed: false,
+          vetoes: ['insufficient-evidence-without-single-question'],
+        })
+
+        const viaAction = makeCleanUnblock()
+        viaAction.status = 'ok'
+        viaAction.action = 'ask_question'
+        viaAction.question = question
+        expect(evaluatePolicyVetoes('unblock', viaAction), `action ${question}`).toEqual({
+          allowed: false,
+          vetoes: ['insufficient-evidence-without-single-question'],
+        })
+      }
+    })
+
+    it('allows exactly one ? or Arabic ؟ with non-blank text for both insufficient_evidence and ask_question', () => {
+      const singleMarkQuestions = [
+        'أي ملف يجب فحصه؟',
+        'أي ملف يجب فحصه?',
+        'Which dependency version should be pinned؟',
+        'Confirm step 2؟',
+        'Should we retry on branch main?',
+      ]
+
+      for (const question of singleMarkQuestions) {
+        const viaStatus = makeCleanUnblock()
+        viaStatus.status = 'insufficient_evidence'
+        viaStatus.provenance = []
+        viaStatus.action = 'continue'
+        viaStatus.question = question
+        expect(evaluatePolicyVetoes('unblock', viaStatus), `status ${question}`).toEqual({
+          allowed: true,
+          vetoes: [],
+        })
+
+        const viaAction = makeCleanUnblock()
+        viaAction.status = 'ok'
+        viaAction.action = 'ask_question'
+        viaAction.question = question
+        expect(evaluatePolicyVetoes('unblock', viaAction), `action ${question}`).toEqual({
+          allowed: true,
+          vetoes: [],
+        })
+      }
+    })
+  })
 })

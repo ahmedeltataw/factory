@@ -49,6 +49,14 @@ export interface PolicyVetoResult {
   vetoes: VetoCode[]
 }
 
+function isBlank(text: string | null | undefined): boolean {
+  return !/[\p{L}\p{N}]/u.test(text ?? '')
+}
+
+function hasAdr(adr: BrainOutputMap['change-impact']['adr']): boolean {
+  return adr != null && !isBlank(adr.title) && !isBlank(adr.decision)
+}
+
 function normalizePath(path: string): string {
   // Strip leading ./ before collapsing slashes so an exposed root marker survives.
   const separated = path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/')
@@ -69,7 +77,8 @@ export function isForbiddenPath(path: string, forbiddenPaths: readonly string[] 
   if (
     normalized.includes('\0') ||
     normalized.split('/').includes('..') ||
-    /^(?:[a-z]:|\/)/.test(normalized)
+    // Windows aliases can resolve to protected paths despite different spelling.
+    /(?:^\/|:|~\d|[. ](?:\/|$))/.test(normalized)
   ) {
     return true
   }
@@ -125,7 +134,12 @@ export function evaluatePolicyVetoes(
   const forbidden = (paths: readonly string[]): boolean =>
     paths.some((path) => isForbiddenPath(path, context.forbiddenPaths))
 
-  check(parsedOutput.status === 'ok' && parsedOutput.provenance.length === 0, 'missing-evidence')
+  check(
+    parsedOutput.status === 'ok' && !parsedOutput.provenance.some(
+      (item) => !isBlank(item.source) && !isBlank(item.ref) && !isBlank(item.claim),
+    ),
+    'missing-evidence',
+  )
 
   switch (callType) {
     case 'plan': {
@@ -133,13 +147,13 @@ export function evaluatePolicyVetoes(
       const paths = out.task_graph.flatMap((task) => task.scope)
       const destinations = context.allowedDestinations
       for (const task of out.task_graph) {
-        check(task.owner.trim() === '', 'task-missing-owner')
+        check(isBlank(task.owner), 'task-missing-owner')
         check(
-          task.done.length === 0 || task.done.some((item) => item.trim() === ''),
+          task.done.length === 0 || task.done.some(isBlank),
           'task-missing-dod',
         )
         check(
-          (task.new_dependencies?.length ?? 0) > 0 && out.adrs.length === 0,
+          (task.new_dependencies?.length ?? 0) > 0 && !out.adrs.some(hasAdr),
           'dependency-without-adr',
         )
       }
@@ -183,14 +197,12 @@ export function evaluatePolicyVetoes(
         'forbidden-path',
       )
       check(
-        out.action === 'retry_with_change' && (out.root_cause.trim() === '' || !out.retry_change?.trim()),
+        out.action === 'retry_with_change' && (isBlank(out.root_cause) || isBlank(out.retry_change)),
         'retry-without-cause-or-change',
       )
       check(
         (out.status === 'insufficient_evidence' || out.action === 'ask_question') &&
-          (out.question === null ||
-            out.question.trim() === '' ||
-            (out.question.match(/\?/g) ?? []).length > 1),
+          (isBlank(out.question) || (out.question?.match(/[?؟]/g) ?? []).length > 1),
         'insufficient-evidence-without-single-question',
       )
       break
@@ -200,7 +212,7 @@ export function evaluatePolicyVetoes(
       check(
         out.bugs.some(
           (bug) => bug.original_severity !== undefined &&
-            bug.severity > bug.original_severity && bug.evidence_refs.length === 0,
+            bug.severity > bug.original_severity && !bug.evidence_refs.some((ref) => !isBlank(ref)),
         ),
         'downgrade-without-evidence',
       )
@@ -226,11 +238,11 @@ export function evaluatePolicyVetoes(
     case 'change-impact': {
       const out = parsedOutput as BrainOutputMap['change-impact']
       check(
-        out.breaks_contract === true && (!out.adr_required || (out.decision === 'proceed' && !out.adr)),
+        out.breaks_contract === true && (!out.adr_required || (out.decision === 'proceed' && !hasAdr(out.adr))),
         'silent-contract-break',
       )
       check(
-        (out.new_dependencies?.length ?? 0) > 0 && (!out.adr_required || !out.adr),
+        (out.new_dependencies?.length ?? 0) > 0 && (!out.adr_required || !hasAdr(out.adr)),
         'dependency-without-adr',
       )
       check(forbidden(out.affected_paths), 'forbidden-path')

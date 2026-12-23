@@ -57,6 +57,135 @@ const allowed = { allowed: true, vetoes: [] }
 const denied = (...vetoes: VetoCode[]) => ({ allowed: false, vetoes })
 const adr = { title: 'Migration', decision: 'Approve migration', consequences: [] }
 
+describe('M8-03-fix2 formatting bypasses', () => {
+  it.each([
+    'tests/protected./x.ts', 'tests/protected /x.ts', 'LICENSE.', 'LICENSE ',
+    'tests/PROTEC~1/x.ts', 'LICENSE::$DATA', 'src/c:notes.ts', '0:notes.ts',
+    'src/.../run.ts', 'src/file. /x.ts', 'src/file..', 'src/a~2b.ts',
+    'tests\\protected.\\x.ts', 'tests\\protected \\x.ts', 'tests\\PROTEC~1\\x.ts',
+  ])('CHK-M8-03-fix2-a rejects Windows alias %j', (path) => {
+    expect(isForbiddenPath(path)).toBe(true)
+    expect(evaluatePolicyVetoes('unblock', output('unblock', { target_paths: [path] })))
+      .toEqual(denied('forbidden-path'))
+    expect(evaluatePolicyVetoes('plan', output('plan', {
+      task_graph: [{ ...task('A'), scope: [path] }],
+    }), { allowedDestinations: [path] })).toEqual(denied('forbidden-path'))
+  })
+
+  it.each([
+    'src/backup~', 'src/.env.example', 'src/a b/c.ts', 'docs/v1.2/x.md', './src/a.ts',
+    'src\\backup~', 'src\\.env.example', 'src\\a b\\c.ts', 'docs\\v1.2\\x.md', '.\\src\\a.ts',
+  ])('CHK-M8-03-fix2-a preserves allowed paths and rule matching for %j', (path) => {
+    expect(isForbiddenPath(path)).toBe(false)
+    expect(isForbiddenPath(path, [path])).toBe(true)
+    expect(isForbiddenPath(path, [path + '.bak'])).toBe(false)
+    const plan = output('plan', { task_graph: [{ ...task('A'), scope: [path] }] })
+    expect(evaluatePolicyVetoes('plan', plan, { allowedDestinations: [path] })).toEqual(allowed)
+    expect(evaluatePolicyVetoes('plan', plan, { allowedDestinations: [path + '.bak'] }))
+      .toEqual(denied('invented-destination'))
+  })
+
+  const blankTexts = ['', ' \t\r\n', '?', '؟', '---!?؟…', '\u200b\u200d\ufeff', '\u0301\u064e', '😀✅']
+  const nonblankTexts = ['A', '0', 'مرحبا', '١', '界', 'Ⅳ', '𝟠', ' \u200b1… ']
+
+  it.each(blankTexts)('CHK-M8-03-fix2-b rejects blank required text %j', (text) => {
+    expect(evaluatePolicyVetoes('plan', output('plan', {
+      task_graph: [{ ...task('A'), owner: text }],
+    }))).toEqual(denied('task-missing-owner'))
+    expect(evaluatePolicyVetoes('plan', output('plan', {
+      task_graph: [{ ...task('A'), done: ['Checks pass', text] }],
+    }))).toEqual(denied('task-missing-dod'))
+    for (const field of ['root_cause', 'retry_change'] as const) {
+      expect(evaluatePolicyVetoes('unblock', output('unblock', {
+        action: 'retry_with_change', root_cause: 'Import failed', retry_change: 'Fix import', [field]: text,
+      }))).toEqual(denied('retry-without-cause-or-change'))
+    }
+    expect(evaluatePolicyVetoes('unblock', output('unblock', { action: 'ask_question', question: text })))
+      .toEqual(denied('insufficient-evidence-without-single-question'))
+    expect(evaluatePolicyVetoes('unblock', output('unblock', { status: 'insufficient_evidence', question: text })))
+      .toEqual(denied('insufficient-evidence-without-single-question'))
+    expect(evaluatePolicyVetoes('answer', output('answer', {
+      provenance: [{ source: text, ref: text, claim: text }],
+    }))).toEqual(denied('missing-evidence'))
+    expect(evaluatePolicyVetoes('answer', output('answer', {
+      status: 'insufficient_evidence', provenance: [{ source: text, ref: text, claim: text }],
+    }))).toEqual(allowed)
+    expect(evaluatePolicyVetoes('triage', output('triage', {
+      bugs: [{ id: 'B', severity: 'S3', original_severity: 'S0', evidence_refs: [text], summary: '' }],
+    }))).toEqual(denied('downgrade-without-evidence'))
+  })
+
+  it.each(nonblankTexts)('CHK-M8-03-fix2-b accepts letters or numbers of any script %j', (text) => {
+    expect(evaluatePolicyVetoes('plan', output('plan', {
+      task_graph: [{ ...task('A'), owner: text, done: [text], new_dependencies: ['pkg'] }],
+      adrs: [{ title: text, decision: text, consequences: [] }],
+    }))).toEqual(allowed)
+    expect(evaluatePolicyVetoes('unblock', output('unblock', {
+      action: 'retry_with_change', root_cause: text, retry_change: text,
+    }))).toEqual(allowed)
+    expect(evaluatePolicyVetoes('unblock', output('unblock', { action: 'ask_question', question: text })))
+      .toEqual(allowed)
+    expect(evaluatePolicyVetoes('unblock', output('unblock', { status: 'insufficient_evidence', question: text })))
+      .toEqual(allowed)
+    expect(evaluatePolicyVetoes('answer', output('answer', {
+      provenance: [{ source: '---', ref: '', claim: '?' }, { source: text, ref: text, claim: text }],
+    }))).toEqual(allowed)
+    expect(evaluatePolicyVetoes('triage', output('triage', {
+      bugs: [{ id: 'B', severity: 'S3', original_severity: 'S0', evidence_refs: ['', '---', text], summary: '' }],
+    }))).toEqual(allowed)
+    expect(evaluatePolicyVetoes('change-impact', output('change-impact', {
+      breaks_contract: true, new_dependencies: ['pkg'], adr_required: true,
+      adr: { title: text, decision: text, consequences: [] },
+    }))).toEqual(allowed)
+  })
+
+  it.each(Object.keys(fixtures) as BrainCallType[])
+    ('CHK-M8-03-fix2-b requires one complete provenance item for %s', (callType) => {
+      const incomplete = (['source', 'ref', 'claim'] as const)
+        .map((field) => ({ ...envelope.provenance[0]!, [field]: '---' }))
+      for (const provenance of [[], ...incomplete.map((item) => [item]), incomplete]) {
+        expect(evaluatePolicyVetoes(callType, output(callType, { provenance })))
+          .toEqual(denied('missing-evidence'))
+      }
+      expect(evaluatePolicyVetoes(callType, output(callType, {
+        provenance: [...incomplete, ...envelope.provenance],
+      }))).toEqual(allowed)
+    })
+
+  it.each(['title', 'decision'] as const)
+    ('CHK-M8-03-fix2-b rejects blank ADR %s and accepts a valid sibling ADR', (field) => {
+      for (const text of blankTexts) {
+        const incomplete = { ...adr, [field]: text }
+        const plan = output('plan', {
+          task_graph: [{ ...task('A'), new_dependencies: ['pkg'] }], adrs: [incomplete],
+        })
+        expect(evaluatePolicyVetoes('plan', plan)).toEqual(denied('dependency-without-adr'))
+        expect(evaluatePolicyVetoes('plan', { ...plan, adrs: [incomplete, adr] })).toEqual(allowed)
+        expect(evaluatePolicyVetoes('change-impact', output('change-impact', {
+          new_dependencies: ['pkg'], adr_required: true, adr: incomplete,
+        }))).toEqual(denied('dependency-without-adr'))
+        expect(evaluatePolicyVetoes('change-impact', output('change-impact', {
+          breaks_contract: true, adr_required: true, adr: incomplete,
+        }))).toEqual(denied('silent-contract-break'))
+        expect(evaluatePolicyVetoes('change-impact', output('change-impact', {
+          breaks_contract: true, new_dependencies: ['pkg'], adr_required: true, adr: incomplete,
+        }))).toEqual(denied('dependency-without-adr', 'silent-contract-break'))
+      }
+    })
+
+  it.each([
+    ['First? Second?', false], ['أول؟ ثان؟', false], ['First? ثان؟', false], ['أول؟ Second?', false],
+    ['Which branch', true], ['Which branch?', true], ['أي فرع؟', true], ['١؟', true],
+  ] as const)('CHK-M8-03-fix2-c counts ASCII and Arabic marks together in %j', (question, permits) => {
+    const result = permits ? allowed : denied('insufficient-evidence-without-single-question')
+    expect(evaluatePolicyVetoes('unblock', output('unblock', { action: 'ask_question', question })))
+      .toEqual(result)
+    expect(evaluatePolicyVetoes('unblock', output('unblock', { status: 'insufficient_evidence', question })))
+      .toEqual(result)
+    expect(evaluatePolicyVetoes('unblock', output('unblock', { question }))).toEqual(allowed)
+  })
+})
+
 describe('M8-03 policy boundary coverage', () => {
   describe('path matching', () => {
     it.each([
@@ -82,7 +211,7 @@ describe('M8-03 policy boundary coverage', () => {
     })
 
     it.each([
-      'src/.../run.ts', 'src/..config/run.ts', 'src/c:notes.ts', '0:notes.ts',
+      'src/...config/run.ts', 'src/..config/run.ts', 'src/c-notes.ts', '0-notes.ts',
       'src/./run.ts', '', './', '.', 'tests/protected-utils/helper.ts', 'schemas-docs/readme.md',
     ])('does not reject non-traversal relative path %j', (path) => {
       expect(isForbiddenPath(path)).toBe(false)
