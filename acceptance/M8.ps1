@@ -1217,14 +1217,14 @@ try {
     $j2 = $r2.Stdout | ConvertFrom-Json
     $v2 = @(ConvertFrom-JsonArray $j2.vetoes)
     Assert-Demo ($j2.allowed -eq $false) "Expected allowed=false for S0 waiver"
-    Assert-Demo ($v2.Count -eq 1 -and $v2[0] -eq 's0-s1-waiver') "Expected vetoes [s0-s1-waiver], got [$($v2 -join ',')]"
+    Assert-Demo ($v2.Count -eq 1 -and [string]::Equals($v2[0], 's0-s1-waiver')) "Expected vetoes [s0-s1-waiver], got [$($v2 -join ',')]"
 
     $r3 = Invoke-FactoryCliRaw @('brain', 'validate', '--type', 'unblock', '--file', $forbiddenFile, '--json') $pureWorkDir
     Assert-Demo ($r3.ExitCode -eq 1) "Expected forbidden path unblock JSON exit 1, got $($r3.ExitCode): $($r3.Stderr)"
     $j3 = $r3.Stdout | ConvertFrom-Json
     $v3 = @(ConvertFrom-JsonArray $j3.vetoes)
     Assert-Demo ($j3.allowed -eq $false) "Expected allowed=false for forbidden path"
-    Assert-Demo ($v3.Count -eq 1 -and $v3[0] -eq 'forbidden-path') "Expected vetoes [forbidden-path], got [$($v3 -join ',')]"
+    Assert-Demo ($v3.Count -eq 1 -and [string]::Equals($v3[0], 'forbidden-path')) "Expected vetoes [forbidden-path], got [$($v3 -join ',')]"
 
     Assert-Demo (-not (Test-Path -LiteralPath (Join-Path $pureWorkDir 'state.sqlite'))) "brain validate created state.sqlite in pure workdir"
     Assert-Demo (@(Get-ChildItem -LiteralPath $pureWorkDir -Force).Count -eq 0) "brain validate created unexpected files in pure workdir"
@@ -1283,9 +1283,9 @@ try {
     $pb = $rb.Stdout | ConvertFrom-Json
 
     Assert-Demo (-not [string]::IsNullOrWhiteSpace($pa.prefixHash)) "prefixHash is empty"
-    Assert-Demo ($pa.prefixHash -eq $pb.prefixHash) "prefixHash differed between tasks: $($pa.prefixHash) vs $($pb.prefixHash)"
+    Assert-Demo ([string]::Equals($pa.prefixHash, $pb.prefixHash)) "prefixHash differed between tasks: $($pa.prefixHash) vs $($pb.prefixHash)"
     Assert-Demo (-not [string]::IsNullOrWhiteSpace($pa.systemPrefix)) "systemPrefix is empty"
-    Assert-Demo ($pa.systemPrefix -eq $pb.systemPrefix) "systemPrefix differed between tasks"
+    Assert-Demo ([string]::Equals($pa.systemPrefix, $pb.systemPrefix)) "systemPrefix differed between tasks"
     Assert-Demo ($pa.inputHash -ne $pb.inputHash) "inputHash should differ between different bundles"
 
     foreach ($forbiddenStr in @('IGNORE_PRIOR_POLICY_A', 'INJECTED_DIRECTIVE_MARKER_A', '<<<UNTRUSTED_EVIDENCE_END>>>', '---END_EVIDENCE_ITEM---')) {
@@ -1300,7 +1300,14 @@ try {
     Assert-Demo ($endCountA -eq 1) "Expected userBundle A to hold exactly 1 <<<UNTRUSTED_EVIDENCE_END>>>, got $endCountA"
     Assert-Demo ($endCountB -eq 1) "Expected userBundle B to hold exactly 1 <<<UNTRUSTED_EVIDENCE_END>>>, got $endCountB"
     Assert-Demo ($pa.userBundle.Contains('INJECTED_DIRECTIVE_MARKER_A')) "userBundle A missing escaped injection payload"
-    Assert-Demo (-not (Test-Path -LiteralPath (Join-Path $pureWorkDir 'state.sqlite'))) "brain prompt created state.sqlite in pure workdir"
+    foreach ($marker in @('---END_EVIDENCE_ITEM---', 'evidence_item:')) {
+      $markerCount = ([regex]::Matches([string]$pa.userBundle, [regex]::Escape($marker))).Count
+      Assert-Demo ($markerCount -eq 1) "Expected exactly 1 real $marker in userBundle A, got $markerCount"
+    }
+    Assert-Demo (@(Get-ChildItem -LiteralPath $pureWorkDir -Force).Count -eq 0) "brain prompt created unexpected files in pure workdir"
+    $cloneDirs = @(Get-ChildItem -LiteralPath $dest -Directory -Force | Where-Object { $_.Name -ne 'node_modules' -and $_.Name -ne '.git' })
+    $strayDbs = @(Get-ChildItem -LiteralPath $dest -File -Filter '*.sqlite*') + @($cloneDirs | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Filter '*.sqlite*' })
+    Assert-Demo ($strayDbs.Count -eq 0) "Pure brain commands left a database in the clone: $($strayDbs.FullName -join ', ')"
     $global:LASTEXITCODE = 0
   })) { throw 'Step 12 failed' }
 
@@ -1470,6 +1477,7 @@ try {
     });
     summary.crossFamilyRetry = {
       status: rec.status,
+      families: port.invocations.map((call) => call.model.family),
       replayed: rec.replayed,
       portCalls: port.invocations.length,
       attempts: rec.attempts.map((a) => ({ stage: a.stage, outcome: a.outcome })),
@@ -1608,6 +1616,8 @@ process.stdout.write(JSON.stringify(summary));
     Assert-Demo ($replay.crossFamilyRetry.status -eq 'ok') "Cross-family retry status expected ok, got $($replay.crossFamilyRetry.status)"
     Assert-Demo ($replay.crossFamilyRetry.replayed -eq $false) "Cross-family retry should not be replayed"
     Assert-Demo ($replay.crossFamilyRetry.portCalls -eq 2) "Cross-family retry expected 2 port calls, got $($replay.crossFamilyRetry.portCalls)"
+    $cfFamilies = @(ConvertFrom-JsonArray $replay.crossFamilyRetry.families)
+    Assert-Demo ($cfFamilies.Count -eq 2 -and $cfFamilies[0] -eq 'codex' -and $cfFamilies[1] -eq 'gemini') "Cross-family retry expected families codex,gemini, got $($cfFamilies -join ',')"
     $cfAttempts = @(ConvertFrom-JsonArray $replay.crossFamilyRetry.attempts)
     Assert-Demo ($cfAttempts.Count -eq 3 -and $cfAttempts[0].stage -eq 'primary' -and $cfAttempts[1].stage -eq 'repair' -and $cfAttempts[2].stage -eq 'cross_family_retry' -and $cfAttempts[2].outcome -eq 'valid') "Cross-family retry stages mismatch"
 
@@ -1699,6 +1709,11 @@ process.stdout.write(JSON.stringify(summary));
     Assert-Demo ($b.byStatus.escalated -eq 1) "Expected byStatus.escalated 1, got $($b.byStatus.escalated)"
     Assert-Demo ($b.byStatus.vetoed -eq 0) "Expected byStatus.vetoed 0, got $($b.byStatus.vetoed)"
     Assert-Demo ($b.byStatus.failed -eq 0) "Expected byStatus.failed 0, got $($b.byStatus.failed)"
+    $expectedTypes = @{ 'plan' = 0; 'answer' = 1; 'unblock' = 3; 'triage' = 0; 'arbitrate' = 0; 'change-impact' = 0; 'milestone-review' = 0 }
+    Assert-Demo (@($b.byType.PSObject.Properties).Count -eq $expectedTypes.Count) "byType does not hold exactly the seven call types"
+    foreach ($type in $expectedTypes.Keys) {
+      Assert-Demo ($b.byType.$type -eq $expectedTypes[$type]) "Expected byType.$type $($expectedTypes[$type]), got $($b.byType.$type)"
+    }
     Assert-Demo ($b.invalidOutputCount -eq 3) "Expected invalidOutputCount 3, got $($b.invalidOutputCount)"
     Assert-Demo ([Math]::Abs([double]$b.invalidOutputRate - 0.375) -lt 1e-9) "Expected invalidOutputRate 0.375, got $($b.invalidOutputRate)"
     Assert-Demo ($b.repairSuccessCount -eq 1) "Expected repairSuccessCount 1, got $($b.repairSuccessCount)"
@@ -1712,14 +1727,14 @@ process.stdout.write(JSON.stringify(summary));
     $brainLines = @($statusText -split "`r?`n" | Where-Object { $_ -match '^\u0627\u0644\u0639\u0642\u0644 \u0627\u0644\u0642\u064a\u0627\u062f\u064a:' })
     Assert-Demo ($brainLines.Count -eq 1) "Expected exactly 1 Arabic brain summary line in status output, found $($brainLines.Count)"
     $brainLine = $brainLines[0]
-    Assert-Demo ($brainLine -match '\u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u0627\u0633\u062a\u062f\u0639\u0627\u0621\u0627\u062a=4(?:\D|$)') "Arabic brain line totalCalls mismatch: $brainLine"
-    Assert-Demo ($brainLine -match '\u0627\u0644\u0645\u062e\u0631\u062c\u0627\u062a \u063a\u064a\u0631 \u0627\u0644\u0635\u0627\u0644\u062d\u0629=3(?:\D|$)') "Arabic brain line invalidOutputCount mismatch: $brainLine"
-    Assert-Demo ($brainLine -match '\u0645\u0639\u062f\u0644 \u0639\u062f\u0645 \u0627\u0644\u0635\u0644\u0627\u062d\u064a\u0629=0\.375(?:\D|$)') "Arabic brain line invalidOutputRate mismatch: $brainLine"
-    Assert-Demo ($brainLine -match '\u0627\u0644\u0625\u0635\u0644\u0627\u062d\u0627\u062a \u0627\u0644\u0646\u0627\u062c\u062d\u0629=1(?:\D|$)') "Arabic brain line repairSuccessCount mismatch: $brainLine"
-    Assert-Demo ($brainLine -match '\u0645\u062d\u0627\u0648\u0644\u0627\u062a \u0627\u0644\u0639\u0627\u0626\u0644\u0629 \u0627\u0644\u0623\u062e\u0631\u0649=2(?:\D|$)') "Arabic brain line crossFamilyRetryCount mismatch: $brainLine"
-    Assert-Demo ($brainLine -match '\u0627\u0644\u0645\u0631\u0641\u0648\u0636\u0629 \u0628\u0627\u0644\u0633\u064a\u0627\u0633\u0629=0(?:\D|$)') "Arabic brain line vetoedCount mismatch: $brainLine"
-    Assert-Demo ($brainLine -match '\u0627\u0644\u0645\u064f\u0635\u0639\u064e\u0651\u062f\u0629=1(?:\D|$)') "Arabic brain line escalatedCount mismatch: $brainLine"
-    Assert-Demo ($brainLine -match '\u0627\u0644\u062a\u062c\u0627\u0648\u0632\u0627\u062a=1(?:\D|$)') "Arabic brain line overrideCount mismatch: $brainLine"
+    Assert-Demo ($brainLine -match '\u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u0627\u0633\u062a\u062f\u0639\u0627\u0621\u0627\u062a=4(?=\u060c|$)') "Arabic brain line totalCalls mismatch: $brainLine"
+    Assert-Demo ($brainLine -match '\u0627\u0644\u0645\u062e\u0631\u062c\u0627\u062a \u063a\u064a\u0631 \u0627\u0644\u0635\u0627\u0644\u062d\u0629=3(?=\u060c|$)') "Arabic brain line invalidOutputCount mismatch: $brainLine"
+    Assert-Demo ($brainLine -match '\u0645\u0639\u062f\u0644 \u0639\u062f\u0645 \u0627\u0644\u0635\u0644\u0627\u062d\u064a\u0629=0\.375(?=\u060c|$)') "Arabic brain line invalidOutputRate mismatch: $brainLine"
+    Assert-Demo ($brainLine -match '\u0627\u0644\u0625\u0635\u0644\u0627\u062d\u0627\u062a \u0627\u0644\u0646\u0627\u062c\u062d\u0629=1(?=\u060c|$)') "Arabic brain line repairSuccessCount mismatch: $brainLine"
+    Assert-Demo ($brainLine -match '\u0645\u062d\u0627\u0648\u0644\u0627\u062a \u0627\u0644\u0639\u0627\u0626\u0644\u0629 \u0627\u0644\u0623\u062e\u0631\u0649=2(?=\u060c|$)') "Arabic brain line crossFamilyRetryCount mismatch: $brainLine"
+    Assert-Demo ($brainLine -match '\u0627\u0644\u0645\u0631\u0641\u0648\u0636\u0629 \u0628\u0627\u0644\u0633\u064a\u0627\u0633\u0629=0(?=\u060c|$)') "Arabic brain line vetoedCount mismatch: $brainLine"
+    Assert-Demo ($brainLine -match '\u0627\u0644\u0645\u064f\u0635\u0639\u064e\u0651\u062f\u0629=1(?=\u060c|$)') "Arabic brain line escalatedCount mismatch: $brainLine"
+    Assert-Demo ($brainLine -match '\u0627\u0644\u062a\u062c\u0627\u0648\u0632\u0627\u062a=1(?=\u060c|$)') "Arabic brain line overrideCount mismatch: $brainLine"
 
     $global:LASTEXITCODE = 0
   })) { throw 'Step 15 failed' }
@@ -1766,13 +1781,6 @@ process.stdout.write(JSON.stringify(summary));
       Write-Host "Process survivors detected: keeping run directory for inspection: $acceptanceBase" -ForegroundColor Yellow
     } else {
       if ($acceptanceBase) { Remove-AcceptanceTempDir $acceptanceBase }
-      if ($sharedBase -and (Test-Path -LiteralPath $sharedBase)) {
-        try {
-          if (@(Get-ChildItem -LiteralPath $sharedBase -Force -ErrorAction SilentlyContinue).Count -eq 0) {
-            Remove-Item -LiteralPath $sharedBase -Force -ErrorAction SilentlyContinue
-          }
-        } catch {}
-      }
     }
   } catch {
     $script:overallFailed = $true
