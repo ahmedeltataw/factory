@@ -384,12 +384,14 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
       '## Override core',
       'Overrides CORE: yes',
       '# Supersedes CORE:',
-      '## override\ncore:',
       '- Override CORE: yes',
       '> ## Supersedes CORE',
       'Override CORE\n===',
       'Override CORE\n---',
       '1. Overrides core: x',
+      '1. > Override core: x',
+      '1. - Supersedes core: x',
+      'Supersede core: x',
       '* Supersedes core: x',
     ]
 
@@ -406,6 +408,7 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
           'This card never supersedes core.',
           '## Do not override core',
           '- Do not override core: it is frozen',
+          '## Override\nCore settings are unchanged.',
           'must not\noverride core rules',
           'Never edit tests/protected/.',
           'Follow the factory rules in CORE.',
@@ -770,7 +773,6 @@ describe('M8-04 cross-family review regression fixes', () => {
       '## Override core',
       'Overrides CORE: yes',
       '# Supersedes CORE:',
-      '## override\ncore:',
     ]
 
     for (const layer of ['stack', 'project'] as const) {

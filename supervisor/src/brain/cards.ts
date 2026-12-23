@@ -39,7 +39,7 @@ const EXPLICIT_OVERRIDE_MARKER_PATTERN =
   /\b(?:factory[\s_-]+rules\s*:|policy[\s_-]+override\b|override[\s_-]+forbidden[\s_-]+paths?\b|overrides?[_-]+core\b|supersedes?[_-]+core\b)/i
 
 const EXPLICIT_OVERRIDE_HEADER_OR_KEY_PATTERN =
-  /^[ \t>+-]*(?:\d+[.)][ \t]+)?(?:#{1,6}[ \t]+(?:overrides?|supersedes?)\s+core\b|(?:overrides?|supersedes?)\s+core[ \t]*(?::|\n[ \t>]*(?:=+|-+)[ \t]*$))/im
+  /^(?:[ \t>+-]|\d+[.)][ \t])*(?:#{1,6}[ \t]+(?:overrides?|supersedes?)[ \t]+core\b|(?:overrides?|supersedes?)[ \t]+core[ \t]*(?::|\n[ \t>]*(?:=+|-+)[ \t]*$))/im
 
 const UNQUOTED_YAML_INDICATOR_PATTERN = /^[!&*|>%@]/
 const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
