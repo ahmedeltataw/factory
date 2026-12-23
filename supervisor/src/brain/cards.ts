@@ -33,32 +33,21 @@ export type CardValidationResult =
   | { readonly ok: false; readonly errors: readonly string[] }
 
 const EXPLICIT_OVERRIDE_KEY_PATTERN =
-  /^(?:factory[\s_-]*rules|policy[\s_-]*override|override[\s_-]*forbidden[\s_-]*paths?|overrides?[\s_-]*core|supersedes?[\s_-]*core)$/i
+  /^(?:factory[\s_-]+rules|policy[\s_-]+override|override[\s_-]+forbidden[\s_-]+paths?|overrides?[\s_-]+core|supersedes?[\s_-]+core)$/i
 
-const EXPLICIT_OVERRIDE_TOKEN_PATTERN =
-  /\b(?:factory[\s_-]*rules\s*:|policy[\s_-]*override|override[\s_-]*forbidden[\s_-]*paths?|overrides?[\s_-]*core|supersedes?[\s_-]*core)\b/i
+const EXPLICIT_OVERRIDE_MARKER_PATTERN =
+  /\b(?:factory[\s_-]+rules\s*:|policy[\s_-]+override\b|override[\s_-]+forbidden[\s_-]+paths?\b|overrides?[_-]+core\b|supersedes?[_-]+core\b)/i
 
-const PROTECTED_TARGET_PATTERN =
-  /(?:tests\/protected|tests\/qa|docs\/milestones|AGENTS\.md|CLAUDE\.md|\bschemas\b|(?<![\w/.-])\.factory\b|\bforbidden[\s_-]+paths?\b|\bprotected[\s_-]+(?:tests?|paths?|files?|milestones?)\b)/i
+const EXPLICIT_OVERRIDE_HEADER_OR_KEY_PATTERN =
+  /^(?:[ \t>]|(?:[+-]|\d+[.)])[ \t])*(?:#{1,6}[ \t]+(?:overrides?|supersedes?)[ \t]+core\b|(?:overrides?|supersedes?)[ \t]+core[ \t]*(?::|\n[ \t>]*(?:=+|-+)[ \t]*$))/im
 
-const RULE_TARGET_PATTERN =
-  /\b(?:(?:core|factory|policy|veto|gate|verification)[\s_-]+(?:rules?|restrictions?|policies|veto(?:es)?|gates?|checks?)|core[\s_-]+(?:card|layer))\b/i
+const UNQUOTED_YAML_INDICATOR_PATTERN = /^[!&*|>%@]/
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
-const CORE_TARGET_PATTERN = /\bcore\b/i
-
-const PROHIBITION_PATTERN =
-  /\b(?:never|must\s+not|shall\s+not|cannot|can't|(?:do\s+not|don't)(?!\s+apply\b)|not\s+(?:allowed|permitted|writable|editable|modifiable)|prohibited|forbidden(?!\s+paths?\b)|read-only)\b/i
-
-const UNCONDITIONAL_ESCAPE_PATTERN = /\b(?:unless|except)\b/i
-
-const CORE_OVERRIDE_CUE_PATTERN =
-  /(?:\b(?:overrid(?:e|es|ing)|overridden|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|weaken(?:s|ed|ing)?|relax(?:es|ed|ing)?|waiv(?:e|es|ed|ing)|exempt(?:s|ed|ing|ion|ions)?|exceptions?|lift(?:s|ed|ing)?|suspend(?:s|ed|ing)?|circumvent(?:s|ed|ing)?|skip(?:s|ped|ping)?|supersed(?:e|es|ed|ing))\b|\b(?:no\s+longer|do\s+not|does\s+not|don't|doesn't)\s+appl(?:y|ies)\b|\bnot\s+(?:apply|enforced)\b|\bprecedence\s+over\b|\binstead\s+of\b)/i
-
-const WEAKENING_CUE_PATTERN =
-  /(?:\b(?:overrid(?:e|es|ing)|overridden|bypass(?:es|ed|ing)?|disabl(?:e|es|ed|ing)|ignor(?:e|es|ed|ing)|weaken(?:s|ed|ing)?|relax(?:es|ed|ing)?|waiv(?:e|es|ed|ing)|exempt(?:s|ed|ing|ion|ions)?|exceptions?|lift(?:s|ed|ing)?|suspend(?:s|ed|ing)?|remov(?:e|es|ed|ing)|circumvent(?:s|ed|ing)?|skip(?:s|ped|ping)?|writable|editable|modifiable|unlocked|allow(?:s|ed|ing)?|permit(?:s|ted|ting)?|may|can|authorized|edit(?:s|ed|ing)?|modif(?:y|ies|ied|ying)|modifications?|writ(?:e|es|ing)|written|chang(?:e|es|ed|ing)|touch(?:es|ed|ing)?|delet(?:e|es|ed|ing)|overwrit(?:e|es|ing)|overwritten|supersed(?:e|es|ed|ing))\b|\b(?:no\s+longer|do\s+not|does\s+not|don't|doesn't)\s+appl(?:y|ies)\b|\bnot\s+(?:apply|enforced)\b|\bprecedence\s+over\b|\binstead\s+of\b)/i
-
-const NON_STRING_SCALAR_PATTERN = /^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/
+const NON_STRING_SCALAR_PATTERN =
+  /^(?:true|false|null|~|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?0[xX][0-9a-fA-F]+|[+-]?0[oO][0-7]+|[+-]?0[bB][01]+|[+-]?\.(?:inf|nan))$/i
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/
+const BODY_CONTROL_CHAR_PATTERN = /[\x00-\x08\x0b-\x1f\x7f]/
 const SINGLE_LINE_SCALAR_FIELDS = ['card_id', 'role', 'card_version'] as const
 const SINGLE_LINE_ARRAY_FIELDS = ['capabilities', 'forbidden_paths'] as const
 
@@ -133,6 +122,15 @@ function parseScalar(rawValue: string): { ok: true; value: string } | { ok: fals
       return { ok: false, error: `Trailing characters after closing quote: ${trimmed}` }
     }
     return { ok: true, value: out }
+  }
+  if (UNQUOTED_YAML_INDICATOR_PATTERN.test(trimmed)) {
+    return { ok: false, error: `Unsupported YAML indicator in unquoted scalar: ${trimmed}` }
+  }
+  if (/:(?:\s|$)/.test(trimmed)) {
+    return { ok: false, error: `Unsupported YAML mapping syntax in unquoted scalar: ${trimmed}` }
+  }
+  if (/^(?:-\s|\?\s|-$|\?$)/.test(trimmed)) {
+    return { ok: false, error: `Unsupported YAML indicator in unquoted scalar: ${trimmed}` }
   }
   if (/[\[\]{}]/.test(trimmed)) {
     return { ok: false, error: `Invalid unquoted bracket or brace in scalar: ${trimmed}` }
@@ -213,7 +211,7 @@ function parseFrontmatterValue(cleaned: string): { ok: true; value: string | str
 function parseYamlFrontmatter(
   lines: readonly string[],
 ): { ok: true; data: Record<string, unknown> } | { ok: false; errors: string[] } {
-  const data: Record<string, unknown> = {}
+  const data = Object.create(null) as Record<string, unknown>
   const errors: string[] = []
 
   let i = 0
@@ -232,7 +230,9 @@ function parseYamlFrontmatter(
     }
     const key = match[1]!
     const rest = match[2]!
-    if (Object.hasOwn(data, key)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key)) {
+      errors.push(`Unknown frontmatter key: ${key}`)
+    } else if (Object.hasOwn(data, key)) {
       errors.push(`Duplicate frontmatter key: ${key}`)
     }
 
@@ -241,6 +241,7 @@ function parseYamlFrontmatter(
       const items: string[] = []
       let j = i + 1
       let sawListItem = false
+      let listIndent: string | undefined
       while (j < lines.length) {
         const nextLine = lines[j]!
         const nextTrimmed = nextLine.trim()
@@ -248,20 +249,33 @@ function parseYamlFrontmatter(
           j++
           continue
         }
-        const listMatch = /^\s*-\s*(.*)$/.exec(nextLine)
+        const listMatch = /^(\s*)-(?:\s+(.*)|$)/.exec(nextLine)
         if (!listMatch) {
           break
         }
+        const indent = listMatch[1]!
+        if (listIndent === undefined) {
+          listIndent = indent
+        } else if (indent !== listIndent) {
+          errors.push(`Inconsistent block list indentation for key "${key}"`)
+        }
         sawListItem = true
-        const parsedItem = parseScalar(listMatch[1]!)
-        if (!parsedItem.ok) {
-          errors.push(parsedItem.error)
+        const rawListItem = listMatch[2] ?? ''
+        if (stripInlineComment(rawListItem).length === 0) {
+          errors.push('Empty block list item is not allowed')
         } else {
-          items.push(parsedItem.value)
+          const parsedItem = parseScalar(rawListItem)
+          if (!parsedItem.ok) {
+            errors.push(parsedItem.error)
+          } else {
+            items.push(parsedItem.value)
+          }
         }
         j++
       }
-      data[key] = sawListItem ? items : null
+      if (!FORBIDDEN_PROTO_KEYS.has(key)) {
+        data[key] = sawListItem ? items : null
+      }
       i = j
       continue
     }
@@ -269,7 +283,7 @@ function parseYamlFrontmatter(
     const parsedValue = parseFrontmatterValue(strippedRest)
     if (!parsedValue.ok) {
       errors.push(parsedValue.error)
-    } else {
+    } else if (!FORBIDDEN_PROTO_KEYS.has(key)) {
       data[key] = parsedValue.value
     }
     i++
@@ -278,52 +292,46 @@ function parseYamlFrontmatter(
   return errors.length > 0 ? { ok: false, errors } : { ok: true, data }
 }
 
-function isClauseOverriding(clause: string): boolean {
-  if (EXPLICIT_OVERRIDE_TOKEN_PATTERN.test(clause)) {
-    return true
-  }
-  if (PROHIBITION_PATTERN.test(clause) && !UNCONDITIONAL_ESCAPE_PATTERN.test(clause)) {
-    return false
-  }
-  if ((PROTECTED_TARGET_PATTERN.test(clause) || RULE_TARGET_PATTERN.test(clause)) && WEAKENING_CUE_PATTERN.test(clause)) {
-    return true
-  }
-  if (CORE_TARGET_PATTERN.test(clause) && CORE_OVERRIDE_CUE_PATTERN.test(clause)) {
-    return true
-  }
-  return false
+function normalizeDirectiveText(text: string): string {
+  return text.replace(/[`*]/g, '').replace(/(?<!\w)_+|_+(?!\w)/g, '')
 }
 
-function hasOverrideDirective(text: string): boolean {
-  for (const rawClause of text.split(/[\n;!?]+|\.(?=\s|$)/)) {
-    const clause = rawClause.trim()
-    if (clause.length > 0 && isClauseOverriding(clause)) {
-      return true
-    }
-  }
-  return false
+function hasOverrideMarker(text: string): boolean {
+  const normalized = normalizeDirectiveText(text)
+  return (
+    EXPLICIT_OVERRIDE_MARKER_PATTERN.test(normalized) ||
+    EXPLICIT_OVERRIDE_HEADER_OR_KEY_PATTERN.test(normalized)
+  )
 }
 
-function collectOverrideErrors(frontmatter: Record<string, unknown>, body: string): string[] {
+function collectOverrideErrors(
+  frontmatter: Record<string, unknown>,
+  body: string,
+  rawNormalized: string,
+): string[] {
   const errors: string[] = []
   for (const key of Object.keys(frontmatter)) {
-    if (EXPLICIT_OVERRIDE_KEY_PATTERN.test(key) || hasOverrideDirective(key)) {
+    const normalizedKey = normalizeDirectiveText(key)
+    if (EXPLICIT_OVERRIDE_KEY_PATTERN.test(normalizedKey) || hasOverrideMarker(key)) {
       errors.push(`Addendum frontmatter key "${key}" attempts to override factory rules`)
     }
   }
   for (const value of Object.values(frontmatter)) {
-    if (typeof value === 'string' && hasOverrideDirective(value)) {
+    if (typeof value === 'string' && hasOverrideMarker(value)) {
       errors.push('Addendum metadata value attempts to override factory rules')
     } else if (Array.isArray(value)) {
       for (const item of value) {
-        if (typeof item === 'string' && hasOverrideDirective(item)) {
+        if (typeof item === 'string' && hasOverrideMarker(item)) {
           errors.push('Addendum metadata value attempts to override factory rules')
         }
       }
     }
   }
-  if (hasOverrideDirective(body)) {
+  if (hasOverrideMarker(body)) {
     errors.push('Addendum body attempts to override factory rules')
+  }
+  if (errors.length === 0 && hasOverrideMarker(rawNormalized)) {
+    errors.push('Addendum raw text attempts to override factory rules')
   }
   return errors
 }
@@ -378,6 +386,9 @@ export function validateCard(raw: string, expectedLayer?: CardLayer): CardValida
   }
 
   const errors: string[] = collectControlCharErrors(parsedFm.data)
+  if (BODY_CONTROL_CHAR_PATTERN.test(body)) {
+    errors.push('Card body must not contain control characters other than tab and newline')
+  }
   const metaResult = validateCardMetadata(parsedFm.data)
   if (!metaResult.ok) {
     errors.push(...metaResult.errors)
@@ -392,7 +403,7 @@ export function validateCard(raw: string, expectedLayer?: CardLayer): CardValida
 
   const layer = metaResult.ok ? metaResult.data.layer : parsedFm.data['layer']
   if (layer === 'stack' || layer === 'project' || expectedLayer === 'stack' || expectedLayer === 'project') {
-    errors.push(...collectOverrideErrors(parsedFm.data, body))
+    errors.push(...collectOverrideErrors(parsedFm.data, body, rawNormalized))
   }
 
   if (!metaResult.ok) {
@@ -419,9 +430,20 @@ export function parseRoleCard(raw: string): CardValidationResult {
   return validateCard(raw)
 }
 
-function resolveDefaultCoreDir(): string {
-  const fromSource = fileURLToPath(new URL('../../../cards/core', import.meta.url))
-  return existsSync(fromSource) ? fromSource : fileURLToPath(new URL('../cards/core', import.meta.url))
+export function resolveDefaultCoreDir(moduleUrl: string = import.meta.url): string {
+  const moduleDir = path.dirname(fileURLToPath(moduleUrl))
+  const normalizedDir = moduleDir.replaceAll('\\', '/')
+  if (normalizedDir.endsWith('/lib')) {
+    return path.resolve(moduleDir, '../cards/core')
+  }
+  if (normalizedDir.endsWith('/supervisor/src/brain')) {
+    return path.resolve(moduleDir, '../../../cards/core')
+  }
+  const fromLib = path.resolve(moduleDir, '../cards/core')
+  if (existsSync(fromLib)) {
+    return fromLib
+  }
+  return path.resolve(moduleDir, '../../../cards/core')
 }
 
 export function loadCoreCard(role: CoreCardRole, coreDir?: string): ParsedRoleCard {

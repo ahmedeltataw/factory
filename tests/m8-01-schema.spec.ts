@@ -82,8 +82,10 @@ describe('M8-01 brain audit constraints', () => {
     expect(db.prepare('PRAGMA index_info(brain_calls_project_type)').all().map(row => row.name))
       .toEqual(['project_id', 'call_type', 'started_at'])
     const { trigger_version: _version, ...unversioned } = call
-    insert(db, 'brain_calls', unversioned)
-    expect(db.prepare('SELECT trigger_version FROM brain_calls').get()).toEqual({ trigger_version: 1 })
+    expect(() => insert(db, 'brain_calls', unversioned)).toThrow(/NOT NULL constraint failed: brain_calls.trigger_version/)
+    expect(db.prepare('SELECT * FROM brain_calls').all()).toEqual([])
+    insert(db, 'brain_calls', call)
+    expect(db.prepare('SELECT trigger_version FROM brain_calls').get()).toEqual({ trigger_version: call.trigger_version })
     insert(db, 'brain_call_attempts', attempt)
     insert(db, 'brain_overrides', override)
     expect(db.prepare('SELECT task_id, escalation_reason, final_output_hash, final_output_json, vetoes_json, ended_at FROM brain_calls').get())
@@ -182,6 +184,22 @@ describe('M8-01 brain audit constraints', () => {
     insert(db, 'brain_overrides', override)
     expect(() => insert(db, 'brain_overrides', override)).toThrow(/UNIQUE constraint failed/)
     insert(db, 'brain_overrides', { ...override, id: 'other', call_id: 'other', expires_at: 'later', followup_adr: 'ADR-1' })
+  })
+
+  it.each([
+    ['brain_calls', { ...call, status: 'ok' }, { ...call, call_id: 'forged', idempotency_key: 'forged' }],
+    ['brain_call_attempts', attempt, { ...attempt, id: 'forged', attempt_no: 2 }],
+    ['brain_overrides', override, { ...override, id: 'forged', reason: 'changed' }],
+  ] as const)('blocks hidden-rowid replacement on %s with recursive triggers off', (table, original, replacement) => {
+    expect(db.prepare('PRAGMA recursive_triggers').get()).toEqual({ recursive_triggers: 0 })
+    if (table === 'brain_call_attempts') insert(db, 'brain_calls', call)
+    insert(db, table, original)
+    const rows = db.prepare(`SELECT * FROM ${table}`)
+    const before = rows.all()
+    expect(before).toHaveLength(1)
+    expect(() => insert(db, table, { rowid: 1, ...replacement }, 'INSERT OR REPLACE'))
+      .toThrow(/no column named rowid/)
+    expect(rows.all()).toEqual(before)
   })
 
   it.each([

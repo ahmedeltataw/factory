@@ -239,7 +239,7 @@ export function evaluatePolicyVetoes(
     case 'milestone-review': {
       const out = parsedOutput as BrainOutputMap['milestone-review']
       check(
-        out.complete && Math.max(out.open_s0_s1_count ?? 0, context.openS0S1Count ?? 0) > 0,
+        out.complete && !(Math.max(out.open_s0_s1_count ?? 0, context.openS0S1Count ?? 0) <= 0),
         'complete-with-open-s0-s1',
       )
       check(

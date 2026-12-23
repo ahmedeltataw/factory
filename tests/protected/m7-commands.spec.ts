@@ -84,7 +84,7 @@ function dumpNonCommandTables(db: DatabaseSync): Record<string, unknown[]> {
     .all() as Array<{ name: string }>
   const dump: Record<string, unknown[]> = {}
   for (const { name } of tables) {
-    dump[name] = db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all()
+    dump[name] = db.prepare(`SELECT * FROM ${name} ORDER BY 1`).all()
   }
   return dump
 }

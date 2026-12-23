@@ -339,6 +339,24 @@ describe('M8-03 policy boundary coverage', () => {
       .toEqual(allowed)
   })
 
+  it.each([0, 1, undefined])('blocks completion when either count is NaN and the other is %s', count => {
+    expect(evaluatePolicyVetoes('milestone-review', output('milestone-review', {
+      open_s0_s1_count: NaN,
+    }), count === undefined ? {} : { openS0S1Count: count }))
+      .toEqual(denied('complete-with-open-s0-s1'))
+    expect(evaluatePolicyVetoes('milestone-review', output('milestone-review',
+      count === undefined ? {} : { open_s0_s1_count: count },
+    ), { openS0S1Count: NaN })).toEqual(denied('complete-with-open-s0-s1'))
+  })
+
+  it.each([
+    [-1, -1], [-1, 0], [0, -1], [0, 0],
+  ])('allows completion with nonpositive counts %s and %s', (outputCount, contextCount) => {
+    expect(evaluatePolicyVetoes('milestone-review', output('milestone-review', {
+      open_s0_s1_count: outputCount,
+    }), { openS0S1Count: contextCount })).toEqual(allowed)
+  })
+
   it('combines missing evidence independently and permits incomplete milestones', () => {
     expect(evaluatePolicyVetoes('milestone-review', output('milestone-review', {
       missing_evidence: [],
