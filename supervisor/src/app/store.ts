@@ -86,7 +86,7 @@ const MIGRATIONS: Readonly<Record<number, string | readonly string[]>> = {
       idempotency_key TEXT NOT NULL,
       call_type TEXT NOT NULL CHECK (call_type IN ('plan','answer','unblock','triage','arbitrate','change-impact','milestone-review')),
       trigger_kind TEXT NOT NULL,
-      trigger_version INTEGER NOT NULL DEFAULT 1 CHECK (typeof(trigger_version) = 'integer' AND trigger_version >= 1),
+      trigger_version INTEGER NOT NULL CHECK (typeof(trigger_version) = 'integer' AND trigger_version >= 1),
       task_id TEXT REFERENCES tasks(id),
       status TEXT NOT NULL CHECK (status IN ('pending','ok','insufficient_evidence','escalated','vetoed','failed')),
       escalation_reason TEXT CHECK (escalation_reason IN ('brain-recovery-exhausted','brain-unavailable','model-escalated')),
@@ -100,7 +100,7 @@ const MIGRATIONS: Readonly<Record<number, string | readonly string[]>> = {
       started_at TEXT NOT NULL,
       ended_at TEXT,
       UNIQUE (project_id, idempotency_key)
-    )`,
+    ) WITHOUT ROWID`,
     `CREATE INDEX brain_calls_project_type ON brain_calls(project_id, call_type, started_at)`,
     `CREATE TRIGGER brain_calls_no_replace BEFORE INSERT ON brain_calls
       WHEN EXISTS (
@@ -142,7 +142,7 @@ const MIGRATIONS: Readonly<Record<number, string | readonly string[]>> = {
       started_at TEXT NOT NULL,
       ended_at TEXT NOT NULL,
       UNIQUE (call_id, attempt_no)
-    )`,
+    ) WITHOUT ROWID`,
     `CREATE TRIGGER brain_call_attempts_no_replace BEFORE INSERT ON brain_call_attempts
       WHEN EXISTS (
         SELECT 1 FROM brain_call_attempts
@@ -163,7 +163,7 @@ const MIGRATIONS: Readonly<Record<number, string | readonly string[]>> = {
       followup_adr TEXT,
       created_by_command TEXT NOT NULL REFERENCES commands(id),
       created_at TEXT NOT NULL
-    )`,
+    ) WITHOUT ROWID`,
     `CREATE TRIGGER brain_overrides_no_replace BEFORE INSERT ON brain_overrides
       WHEN EXISTS (SELECT 1 FROM brain_overrides WHERE id = NEW.id)
       BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: brain_overrides are permanent'); END`,
