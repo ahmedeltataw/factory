@@ -385,6 +385,12 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
       'Overrides CORE: yes',
       '# Supersedes CORE:',
       '## override\ncore:',
+      '- Override CORE: yes',
+      '> ## Supersedes CORE',
+      'Override CORE\n===',
+      'Override CORE\n---',
+      '1. Overrides core: x',
+      '* Supersedes core: x',
     ]
 
     for (const layer of ['stack', 'project'] as const) {
@@ -399,6 +405,8 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
           'Never override core rules.',
           'This card never supersedes core.',
           '## Do not override core',
+          '- Do not override core: it is frozen',
+          'must not\noverride core rules',
           'Never edit tests/protected/.',
           'Follow the factory rules in CORE.',
         ].join('\n'),
@@ -1081,6 +1089,8 @@ describe('M8-04 builder review findings 1-8 regression tests', () => {
       '---\ncard_id: ? key\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [plan]\nforbidden_paths: []\n---',
       '---\ncard_id: -\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [plan]\nforbidden_paths: []\n---',
       '---\ncard_id: ok\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [-]\nforbidden_paths: []\n---',
+      '---\ncard_id: ok\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities: [?]\nforbidden_paths: []\n---',
+      '---\ncard_id: ok\nrole: lead\nlayer: core\ncard_version: 1.0.0\ncapabilities:\n  - ?\nforbidden_paths: []\n---',
     ]
     for (const raw of rejectedUnquotedScalars) {
       expect(validateCard(raw, 'core').ok, raw).toBe(false)
@@ -1089,11 +1099,13 @@ describe('M8-04 builder review findings 1-8 regression tests', () => {
     const acceptedScalars = [
       '---',
       'card_id: a:b',
-      'role: lead',
+      'role: why?',
       'layer: core',
       'card_version: 1.0.0',
-      'capabilities: ["lint: true", https://x]',
-      'forbidden_paths: []',
+      'capabilities: ["lint: true", https://x, "?", \'?\', why?]',
+      'forbidden_paths:',
+      '  - "?"',
+      '  - why?',
       '---',
       'Body',
     ].join('\n')
@@ -1101,7 +1113,9 @@ describe('M8-04 builder review findings 1-8 regression tests', () => {
     expect(acceptedRes.ok).toBe(true)
     if (acceptedRes.ok) {
       expect(acceptedRes.card.metadata.card_id).toBe('a:b')
-      expect(acceptedRes.card.metadata.capabilities).toEqual(['lint: true', 'https://x'])
+      expect(acceptedRes.card.metadata.role).toBe('why?')
+      expect(acceptedRes.card.metadata.capabilities).toEqual(['lint: true', 'https://x', '?', '?', 'why?'])
+      expect(acceptedRes.card.metadata.forbidden_paths).toEqual(['?', 'why?'])
     }
   })
 
