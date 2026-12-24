@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "card": "M8-07-fix",
+  "attempt": 1,
+  "role": "reviewer",
+  "provider": "lead",
+  "head_sha": "d174f1e30733897a230f9abe09f4e54858588a26",
+  "checks": [
+    {
+      "id": "CHK-M8-07-fix-a",
+      "command": "vitest m8-07-commands-cli-status and m8-commands-status (83/83); stryker commands.ts (86.50%, 205 killed / 32 survived / 0 no cov); Gemini Carbon and Instinct QA approve",
+      "result": "pass",
+      "output": "Merged at d174f1e30733897a230f9abe09f4e54858588a26. Added 6 in-process unit tests covering appendCommand, CommandConflictError, parseBrainOverrideScope and isValidIsoTimestamp with zero production code changes. Single-file commands.ts Stryker score rose from 73.42% to 86.50% (0 uncovered). Cross-family Gemini Carbon review approve; Instinct QA audited both slices (0 confirmed defects)."
+    }
+  ],
+  "ended_at": "2026-12-24T15:16:30.000Z"
+}
