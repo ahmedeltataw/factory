@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "card": "M8-03-fix",
+  "attempt": 1,
+  "role": "reviewer",
+  "provider": "lead",
+  "head_sha": "c4cfba896896e3bb4e1561e3aeff3d18fa1136ad",
+  "checks": [
+    {
+      "id": "CHK-M8-03-fix-a",
+      "command": "vitest m8-policy-veto and m8-03-policy-veto; CI Stryker 51301484463; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at c4cfba896896e3bb4e1561e3aeff3d18fa1136ad. full suite 1934/1934 on the card before merge; policy-veto.ts mutation 97.07%; Gemini Carbon and Claude Opus approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    }
+  ],
+  "ended_at": "2026-12-24T07:05:18.273Z"
+}

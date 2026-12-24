@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "card": "M8-05",
+  "attempt": 1,
+  "role": "reviewer",
+  "provider": "lead",
+  "head_sha": "360d10db1590ea1851856b950f9af85c73e2db17",
+  "checks": [
+    {
+      "id": "CHK-M8-05-a",
+      "command": "vitest m8-runner and m8-05-runner (142/142); CI Stryker 51311334773 and 51308100526; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at 360d10db1590ea1851856b950f9af85c73e2db17. runner.ts mutation 87.16%, triggers.ts 95.18%; Codex build, Gemini Neon and Claude Sonnet approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-05-b",
+      "command": "vitest m8-runner and m8-05-runner (142/142); CI Stryker 51311334773 and 51308100526; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at 360d10db1590ea1851856b950f9af85c73e2db17. runner.ts mutation 87.16%, triggers.ts 95.18%; Codex build, Gemini Neon and Claude Sonnet approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-05-c",
+      "command": "vitest m8-runner and m8-05-runner (142/142); CI Stryker 51311334773 and 51308100526; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at 360d10db1590ea1851856b950f9af85c73e2db17. runner.ts mutation 87.16%, triggers.ts 95.18%; Codex build, Gemini Neon and Claude Sonnet approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-05-d",
+      "command": "vitest m8-runner and m8-05-runner (142/142); CI Stryker 51311334773 and 51308100526; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at 360d10db1590ea1851856b950f9af85c73e2db17. runner.ts mutation 87.16%, triggers.ts 95.18%; Codex build, Gemini Neon and Claude Sonnet approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-05-e",
+      "command": "vitest m8-runner and m8-05-runner (142/142); CI Stryker 51311334773 and 51308100526; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at 360d10db1590ea1851856b950f9af85c73e2db17. runner.ts mutation 87.16%, triggers.ts 95.18%; Codex build, Gemini Neon and Claude Sonnet approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    }
+  ],
+  "ended_at": "2026-12-24T07:05:18.273Z"
+}

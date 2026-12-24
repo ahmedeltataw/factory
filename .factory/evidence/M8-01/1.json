@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "card": "M8-01",
+  "attempt": 1,
+  "role": "reviewer",
+  "provider": "lead",
+  "head_sha": "a120b2bda19ca9970c48bccb8b50a4e51b59464c",
+  "checks": [
+    {
+      "id": "CHK-M8-01-a",
+      "command": "vitest m8-schema and m8-01-schema; CI Stryker 51301484463; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at a120b2bda19ca9970c48bccb8b50a4e51b59464c. full suite 1992/1992 on the card before merge; store.ts mutation 95.28%; Gemini Carbon and Lead approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-01-b",
+      "command": "vitest m8-schema and m8-01-schema; CI Stryker 51301484463; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at a120b2bda19ca9970c48bccb8b50a4e51b59464c. full suite 1992/1992 on the card before merge; store.ts mutation 95.28%; Gemini Carbon and Lead approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-01-c",
+      "command": "vitest m8-schema and m8-01-schema; CI Stryker 51301484463; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at a120b2bda19ca9970c48bccb8b50a4e51b59464c. full suite 1992/1992 on the card before merge; store.ts mutation 95.28%; Gemini Carbon and Lead approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-01-d",
+      "command": "vitest m8-schema and m8-01-schema; CI Stryker 51301484463; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at a120b2bda19ca9970c48bccb8b50a4e51b59464c. full suite 1992/1992 on the card before merge; store.ts mutation 95.28%; Gemini Carbon and Lead approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    }
+  ],
+  "ended_at": "2026-12-24T07:05:18.273Z"
+}

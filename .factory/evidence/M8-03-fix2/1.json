@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "card": "M8-03-fix2",
+  "attempt": 1,
+  "role": "reviewer",
+  "provider": "lead",
+  "head_sha": "c05bc25558d3b7c91bdefab9f7222781286bbf38",
+  "checks": [
+    {
+      "id": "CHK-M8-03-fix2-a",
+      "command": "vitest m8-policy-veto, m8-03-policy-veto, m8-fixtures and m8-06-fixtures (251/251); CI Stryker 51349215621; Instinct QA 5/5 slices CLEAN; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at c05bc25558d3b7c91bdefab9f7222781286bbf38. policy-veto.ts mutation 96.87% (402 killed / 13 survived); 25 blind protected tests by Gemini Neon; Codex build, Gemini Carbon, Claude Sonnet and Instinct QA (0 findings) approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-03-fix2-b",
+      "command": "vitest m8-policy-veto, m8-03-policy-veto, m8-fixtures and m8-06-fixtures (251/251); CI Stryker 51349215621; Instinct QA 5/5 slices CLEAN; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at c05bc25558d3b7c91bdefab9f7222781286bbf38. policy-veto.ts mutation 96.87% (402 killed / 13 survived); 25 blind protected tests by Gemini Neon; Codex build, Gemini Carbon, Claude Sonnet and Instinct QA (0 findings) approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-03-fix2-c",
+      "command": "vitest m8-policy-veto, m8-03-policy-veto, m8-fixtures and m8-06-fixtures (251/251); CI Stryker 51349215621; Instinct QA 5/5 slices CLEAN; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at c05bc25558d3b7c91bdefab9f7222781286bbf38. policy-veto.ts mutation 96.87% (402 killed / 13 survived); 25 blind protected tests by Gemini Neon; Codex build, Gemini Carbon, Claude Sonnet and Instinct QA (0 findings) approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    }
+  ],
+  "ended_at": "2026-12-24T07:05:18.273Z"
+}

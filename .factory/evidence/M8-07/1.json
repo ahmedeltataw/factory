@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "card": "M8-07",
+  "attempt": 1,
+  "role": "reviewer",
+  "provider": "lead",
+  "head_sha": "66cb5b5bd48034eb99421a7204d6f63ca15b1afa",
+  "checks": [
+    {
+      "id": "CHK-M8-07-a",
+      "command": "vitest m8-commands-status and m8-07-commands-cli-status (77/77); CI Stryker 51308106038; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at 66cb5b5bd48034eb99421a7204d6f63ca15b1afa. apply-commands.ts mutation 90.48%, status.ts 85.55%; Gemini Neon build, Codex and Claude Sonnet approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-07-b",
+      "command": "vitest m8-commands-status and m8-07-commands-cli-status (77/77); CI Stryker 51308106038; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at 66cb5b5bd48034eb99421a7204d6f63ca15b1afa. apply-commands.ts mutation 90.48%, status.ts 85.55%; Gemini Neon build, Codex and Claude Sonnet approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    },
+    {
+      "id": "CHK-M8-07-c",
+      "command": "vitest m8-commands-status and m8-07-commands-cli-status (77/77); CI Stryker 51308106038; CI verify 51349217925 on e345ce6 (4/4 cells); full suite 2427/2427 on e345ce6",
+      "result": "pass",
+      "output": "Merged at 66cb5b5bd48034eb99421a7204d6f63ca15b1afa. apply-commands.ts mutation 90.48%, status.ts 85.55%; Gemini Neon build, Codex and Claude Sonnet approve. CI verify 51349217925 on e345ce6 (4/4 cells) green. full suite 2427/2427 on e345ce6."
+    }
+  ],
+  "ended_at": "2026-12-24T07:05:18.273Z"
+}
