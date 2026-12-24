@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { applyPendingCommands } from '../supervisor/src/app/apply-commands.ts'
-import { appendCommand, isValidIsoTimestamp, parseBrainOverrideScope } from '../supervisor/src/app/commands.ts'
+import { appendCommand, CommandConflictError, isValidIsoTimestamp, parseBrainOverrideScope } from '../supervisor/src/app/commands.ts'
 import { formatStatus, readStatus, type Status } from '../supervisor/src/app/status.ts'
 import { openStore } from '../supervisor/src/app/store.ts'
 import { acquireSupervisor } from '../supervisor/src/app/supervisor-lease.ts'
@@ -136,6 +136,154 @@ describe('M8-07 commands & apply edge cases', () => {
     // Re-running apply adds no second override row.
     applyAll(db, dir)
     expect(db.prepare('SELECT * FROM brain_overrides ORDER BY id').all()).toEqual(overridesBefore)
+  })
+
+  describe('CHK-M8-07-fix-a: appendCommand', () => {
+    beforeEach(() => {
+      fixture().db.exec('SAVEPOINT append_test')
+    })
+
+    afterEach(() => {
+      fixture().db.exec('ROLLBACK TO append_test; RELEASE append_test')
+    })
+
+    it('distinguishes exact duplicates from a change to any one command field', () => {
+      const { db } = fixture()
+      const id = randomUUID()
+      const command = { id, projectId: projectA, kind: 'brain.request', payloadJson: '{}', createdAt }
+
+      function expectConflict(error: unknown) {
+        expect(error).toBeInstanceOf(CommandConflictError)
+        expect(error).toMatchObject({
+          name: 'CommandConflictError',
+          message: `command ${id} already exists with different data`,
+        })
+      }
+
+      expectConflict(new CommandConflictError(id))
+      expect(appendCommand(db, command)).toBe('created')
+      expect(appendCommand(db, { ...command })).toBe('duplicate')
+      for (const change of [
+        { projectId: projectB },
+        { kind: 'brain.override' },
+        { payloadJson: '{ }' },
+        { createdAt: '2026-01-01T00:00:00.001Z' },
+      ]) {
+        let conflict: unknown
+        try {
+          appendCommand(db, { ...command, ...change })
+        } catch (error) {
+          conflict = error
+        }
+        expectConflict(conflict)
+      }
+      expect(appendCommand(db, command)).toBe('duplicate')
+    })
+
+    it('reports the exact validation issue for each malformed field', () => {
+      const { db } = fixture()
+      const command = { projectId: projectA, kind: 'brain.request', payloadJson: '{}', createdAt }
+
+      function expectInvalid(field: 'id' | keyof typeof command, value: string, message: string) {
+        const input = { ...command, id: randomUUID(), [field]: value }
+        expect(() => appendCommand(db, input), JSON.stringify(input)).toThrow(expect.objectContaining({
+          name: 'ZodError',
+          issues: [expect.objectContaining({ path: [field], message })],
+        }))
+      }
+
+      for (const field of ['id', 'projectId', 'kind'] as const) {
+        expectInvalid(field, '', 'must not be blank')
+        expectInvalid(field, ' \t ', 'must not be blank')
+        expectInvalid(field, '\ud800', 'must be well-formed Unicode')
+      }
+      expectInvalid('payloadJson', '"\ud800"', 'must be well-formed Unicode')
+      expectInvalid('payloadJson', '{bad', 'must be valid JSON text')
+      for (const value of [
+        '2026-01-01T00:00:00Z',
+        '2026-01-01T00:00:00.00Z',
+        'x2026-01-01T00:00:00.000Z',
+        '2026-01-01T00:00:00.000Zx',
+        '2026-02-30T00:00:00.000Z',
+        '2026-13-01T00:00:00.000Z',
+      ]) {
+        expectInvalid('createdAt', value, 'must be an exact ISO-8601 UTC timestamp')
+      }
+    })
+
+    it('rejects an ignored insert when there is no stored command to compare', () => {
+      const { db } = fixture()
+      db.exec('CREATE TEMP TRIGGER ignore_command BEFORE INSERT ON commands BEGIN SELECT RAISE(IGNORE); END')
+      const command = { id: randomUUID(), projectId: projectA, kind: 'brain.request', payloadJson: '{}', createdAt }
+      expect(() => appendCommand(db, command)).toThrow(new Error('command insert was ignored without an existing row'))
+    })
+  })
+
+  it('CHK-M8-07-fix-a: scope normalizes 1..20 entries of 1..128 trimmed characters', () => {
+    const twenty = Array.from('abcdefghijklmnopqrst')
+    const longest = 'a'.repeat(128)
+    expect(parseBrainOverrideScope(['a'])).toEqual({ ok: true, scope: ['a'] })
+    expect(parseBrainOverrideScope(twenty)).toEqual({ ok: true, scope: twenty })
+    expect(parseBrainOverrideScope([longest])).toEqual({ ok: true, scope: [longest] })
+    expect(parseBrainOverrideScope(['  ' + longest + '  '])).toEqual({ ok: true, scope: [longest] })
+    expect(parseBrainOverrideScope(['a..b', '.a', 'A0._:/-zZ9'])).toEqual({
+      ok: true, scope: ['.a', 'A0._:/-zZ9', 'a..b'],
+    })
+    expect(parseBrainOverrideScope(['b', ' a ', 'b'])).toEqual({ ok: true, scope: ['a', 'b'] })
+
+    for (const value of [
+      null, 'a', {}, [], [...twenty, 'u'], [1], [''], ['   '], ['a'.repeat(129)],
+      ['a\rb'], ['a\nb'], ['a\0b'], ['\ra'], ['a\n'],
+      ['a$b'], ['a b'], ['a\\b'], ['$a'], ['a$'],
+      ['..'], ['a/../b'], ['../a'], ['a/..'],
+    ]) {
+      expect(parseBrainOverrideScope(value), JSON.stringify(value)).toEqual({ ok: false })
+    }
+  })
+
+  it('CHK-M8-07-fix-a: ISO timestamps accept valid calendar, precision and offset limits', () => {
+    for (const value of [
+      '2026-01-01T00:00:00Z',
+      '2026-12-31T23:59:59.999Z',
+      '2026-04-30T12:00:00.1Z',
+      '2026-04-15T12:00:00.12Z',
+      '2024-02-29T00:00:00+00:00',
+      '2026-04-15T12:00:00+23:59',
+      '2026-04-15T12:00:00-23:59',
+      '0100-01-01T00:00:00Z',
+    ]) {
+      expect(isValidIsoTimestamp(value), value).toBe(true)
+    }
+  })
+
+  it('CHK-M8-07-fix-a: ISO timestamps reject malformed input, rollover dates and out-of-range fields', () => {
+    for (const value of [
+      null, 123, {},
+      '2026-04-15T12:00:00Z\ud800',
+      '\ud8002026-04-15T12:00:00Z',
+      'x2026-04-15T12:00:00Z',
+      '2026-04-15T12:00:00Zx',
+      '2026-00-01T00:00:00Z',
+      '2026-13-01T00:00:00Z',
+      '2026-01-00T00:00:00Z',
+      '2026-01-32T00:00:00Z',
+      '2026-04-31T00:00:00Z',
+      '2026-02-29T00:00:00Z',
+      '2026-04-15T24:00:00Z',
+      '2026-04-15T12:60:00Z',
+      '2026-04-15T12:00:60Z',
+      '2026-04-15T12:00:00+24:00',
+      '2026-04-15T12:00:00-24:00',
+      '2026-04-15T12:00:00+02:60',
+      '2026-04-15T12:00:00-02:60',
+      '0050-01-01T00:00:00Z',
+      '0099-12-31T00:00:00Z',
+      '2026-04-15T12:00:00.1234Z',
+      '2026-04-15T12:00:00',
+      '2026-04-15T12:00:00+0200',
+    ]) {
+      expect(isValidIsoTimestamp(value), JSON.stringify(value)).toBe(false)
+    }
   })
 
   it('CHK-M8-07-a: scope and timestamp helpers validate boundary inputs', () => {
