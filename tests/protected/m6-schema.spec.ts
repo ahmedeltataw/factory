@@ -11,6 +11,13 @@ import { acquireSupervisor } from '../../supervisor/src/app/supervisor-lease.ts'
 import { enqueue, runDue } from '../../supervisor/src/app/outbox.ts'
 import { formatStatus, readStatus, type Status } from '../../supervisor/src/app/status.ts'
 import { openStore } from '../../supervisor/src/app/store.ts'
+import {
+  CURRENT_ARABIC_SCHEMA_LINE,
+  CURRENT_SCHEMA_VERSION,
+  FUTURE_SCHEMA_VERSION,
+  fullMigratedStatusShape,
+  sortedStatusTopLevelKeys,
+} from './helpers/status-shape.ts'
 
 const ASCII_WHITESPACE = 'char(32, 9, 10, 13, 12, 11)'
 
@@ -118,14 +125,14 @@ function snapshot(db: DatabaseSync) { return Object.fromEntries(oldTables.map(na
 
 it('CHK-M6-02-a: fresh and v7 databases upgrade without data loss and preserve constraints', () => {
   const fresh = openStore(databasePath())
-  try { expect(fresh.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 }) } finally { fresh.close() }
+  try { expect(fresh.prepare('PRAGMA user_version').get()).toEqual({ user_version: CURRENT_SCHEMA_VERSION }) } finally { fresh.close() }
   const path = databasePath(); fixture(path)
   const before = new DatabaseSync(path); const rows = snapshot(before); before.close()
   ;(rows['tasks'] as Array<Record<string, unknown>>).forEach(r => { r['provider'] = 'default' })
   for (let pass = 0; pass < 2; pass++) {
     const db = openStore(path)
     try {
-      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 })
+      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: CURRENT_SCHEMA_VERSION })
       expect(snapshot(db)).toEqual(rows)
       expect(db.prepare('SELECT * FROM github_events').all()).toEqual([])
       expect(db.prepare('SELECT * FROM github_cursor').all()).toEqual([])
@@ -163,14 +170,14 @@ it('CHK-M6-02-b: migration failure rolls back and future version is refused unch
     expect(check.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('github_events','github_cursor')").all()).toEqual([])
   } finally { check.close() }
   const futurePath = databasePath(); const future = new DatabaseSync(futurePath)
-  future.exec("CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES ('preserved'); PRAGMA user_version = 11"); future.close()
+  future.exec(`CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES ('preserved'); PRAGMA user_version = ${FUTURE_SCHEMA_VERSION}`); future.close()
   const hash = () => createHash('sha256').update(readFileSync(futurePath)).digest('hex')
   const before = hash()
   let futureOpened: DatabaseSync | undefined
   try { expect(() => { futureOpened = openStore(futurePath) }).toThrow() } finally { futureOpened?.close() }
   expect(hash()).toBe(before)
   const probe = new DatabaseSync(futurePath)
-  try { expect(probe.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 }); expect(probe.prepare('SELECT * FROM future_data').all()).toEqual([{ value: 'preserved' }]) } finally { probe.close() }
+  try { expect(probe.prepare('PRAGMA user_version').get()).toEqual({ user_version: FUTURE_SCHEMA_VERSION }); expect(probe.prepare('SELECT * FROM future_data').all()).toEqual([{ value: 'preserved' }]) } finally { probe.close() }
 })
 
 it('CHK-M6-02-c: event and cursor constraints and transitions', () => {
@@ -260,7 +267,7 @@ it('CHK-M6-02-c: event and cursor constraints and transitions', () => {
         db.prepare("INSERT INTO workers VALUES ('attempt-1', 'nonce-1', 12345, 'exited', '/work', 42, NULL, NULL)").run()
         db.prepare("INSERT INTO evidence VALUES ('attempt-1', 'base', 'head-sha', '[{\"path\":\"src/a.ts\",\"sha256\":\"abc123\"}]', 'out', 'err', 'now')").run()
 
-        const expectedStatus = {
+        const expectedStatus = fullMigratedStatusShape({
           phases: [
             { name: 'intake', ord: 1, status: 'open', openedAt: '2026-11-10T00:00:00.000Z', closedAt: null, tasks: { ready: 1, progress: 0, blocked: 0, failed: 0, done: 0, dropped: 0 } },
             { name: 'development', ord: 2, status: 'locked', openedAt: null, closedAt: null, tasks: { ready: 0, progress: 0, blocked: 0, failed: 0, done: 0, dropped: 0 } },
@@ -268,8 +275,6 @@ it('CHK-M6-02-c: event and cursor constraints and transitions', () => {
             { name: 'devops', ord: 4, status: 'locked', openedAt: null, closedAt: null, tasks: { ready: 0, progress: 0, blocked: 0, failed: 0, done: 0, dropped: 0 } },
             { name: 'handover', ord: 5, status: 'locked', openedAt: null, closedAt: null, tasks: { ready: 0, progress: 0, blocked: 0, failed: 0, done: 0, dropped: 0 } },
           ],
-          schemaVersion: 10,
-          limits: null, quota: null, budget: null, dispatch: 'open', brain: null,
           recordedCommandCount: 6,
           commands: { recorded: 6, applied: 1, rejected: 2, pending: 3 },
           lease: {
@@ -316,14 +321,13 @@ it('CHK-M6-02-c: event and cursor constraints and transitions', () => {
             },
           ],
           outbox: { pending: 1, done: 2, failed: 3, failedRows: [{ key: 'failed-1', kind: 'extra', tries: 0, lastError: null }, { key: 'failed-2', kind: 'extra', tries: 0, lastError: null }, { key: 'failed-3', kind: 'extra', tries: 0, lastError: null }] },
-          github: null,
-        }
+        })
 
         const status = readStatus(dir, { nowMs: 2000, staleAfterMs: 500 }) as unknown as Record<string, unknown>
         expect(status).toEqual(expectedStatus)
 
         const arabic = formatStatus(status as unknown as Status)
-        expect(arabic).toContain('إصدار المخطط: 10')
+        expect(arabic).toContain(CURRENT_ARABIC_SCHEMA_LINE)
         expect(arabic).toContain('عدد الأوامر المسجلة: 6')
         expect(arabic).toContain('Example task')
         expect(arabic).toContain('task-one')
@@ -340,7 +344,7 @@ it('CHK-M6-02-c: event and cursor constraints and transitions', () => {
         })
         expect(cliResult.status).toBe(0)
         const cliJson = JSON.parse(cliResult.stdout)
-        expect(Object.keys(cliJson).sort()).toEqual(['commands', 'github', 'lease', 'outbox', 'phases', 'recordedCommandCount', 'schemaVersion', 'tasks', 'limits', 'quota', 'budget', 'dispatch', 'brain'].sort())
+        expect(Object.keys(cliJson).sort()).toEqual(sortedStatusTopLevelKeys())
         expect(cliJson).toEqual(expectedStatus)
         expect(cliResult.stdout).not.toContain('private-payload')
         expect(cliResult.stdout).not.toContain('nonce-1')

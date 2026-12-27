@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openStore } from '../../supervisor/src/app/store.ts'
 import { formatStatus, readStatus, type Status } from '../../supervisor/src/app/status.ts'
+import { CURRENT_SCHEMA_VERSION } from './helpers/status-shape.ts'
 
 export interface GitHubRepoStatus {
   readonly name: string
@@ -204,13 +205,13 @@ describe('M6-07 Protected Tests: Status of GitHub intake', () => {
     }
 
     const status = readStatus(dir, { nowMs: 1000, staleAfterMs: 500 }) as unknown as StatusWithGitHub
-    expect(status.schemaVersion).toBe(10)
+    expect(status.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
     expect(status.github).toBeNull()
 
     const res = run(dir, '--json')
     expect(res.status).toBe(0)
     const json = JSON.parse(res.stdout)
-    expect(json.schemaVersion).toBe(10)
+    expect(json.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
     expect(json.github).toBeNull()
   })
 
@@ -376,7 +377,7 @@ describe('M6-07 Protected Tests: Status of GitHub intake', () => {
     }
 
     const status = readStatus(dir, { nowMs: 1000, staleAfterMs: 500 }) as unknown as StatusWithGitHub
-    expect(status.schemaVersion).toBe(10)
+    expect(status.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
     expect(status.github).toBeDefined()
     expect(status.github).not.toBeNull()
 
@@ -441,7 +442,7 @@ describe('M6-07 Protected Tests: Status of GitHub intake', () => {
     const res = run(dir, '--json')
     expect(res.status).toBe(0)
     const json = JSON.parse(res.stdout)
-    expect(json.schemaVersion).toBe(10)
+    expect(json.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
     expect(json.github).toEqual(gh)
 
     // Verify no text column anywhere in JSON or Arabic outputs

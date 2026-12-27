@@ -8,6 +8,7 @@ import { expect, it } from 'vitest'
 import { openStore } from '../../supervisor/src/app/store.ts'
 import { formatStatus, readStatus, type Status } from '../../supervisor/src/app/status.ts'
 import { planDispatch } from '../../supervisor/src/core/graph.ts'
+import { CURRENT_SCHEMA_VERSION } from './helpers/status-shape.ts'
 
 const stamp = '2026-01-01T00:00:00.000Z'
 const closed = '2026-01-02T00:00:00.000Z'
@@ -72,8 +73,8 @@ it('CHK-M5-07-a: phases and task graph are read in order without writes', () => 
   expect(result.status).toBe(0)
   const json = JSON.parse(result.stdout)
   const expected = phases.map((phase, i) => ({ ...phase, tasks: [counts(0, 0, 0, 0, 1, 1), counts(4, 1, 1, 2, 0, 0), counts(1, 0, 0, 0, 0, 0), counts(0, 0, 0, 0, 0, 0), counts(0, 0, 0, 0, 0, 0)][i] }))
-  expect(status.schemaVersion).toBe(10)
-  expect(json.schemaVersion).toBe(10)
+  expect(status.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
+  expect(json.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
   expect(status.phases).toEqual(expected)
   expect(json.phases).toEqual(expected)
   for (const row of rows) {
@@ -82,7 +83,7 @@ it('CHK-M5-07-a: phases and task graph are read in order without writes', () => 
   }
   expect(hash(path)).toBe(before)
   const db = new DatabaseSync(path, { readOnly: true })
-  try { expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 }) } finally { db.close() }
+  try { expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: CURRENT_SCHEMA_VERSION }) } finally { db.close() }
 }))
 
 it('CHK-M5-07-b: waiting matches dispatch and blockedBy remains progress-only', () => withFixture(dir => {

@@ -23,6 +23,7 @@ import { acquireSupervisor } from '../../supervisor/src/app/supervisor-lease.ts'
 import { enqueue, runDue } from '../../supervisor/src/app/outbox.ts'
 import { readStatus, formatStatus, type Status } from '../../supervisor/src/app/status.ts'
 import { TaskStatusSchema, AttemptStatusSchema, WorkerStateSchema, OutboxStatusSchema, CommandOutcomeSchema } from '../../supervisor/src/app/domain.ts'
+import { CURRENT_SCHEMA_VERSION, fullMigratedStatusShape, sortedStatusTopLevelKeys } from './helpers/status-shape.ts'
 
 const stamp = '2026-01-01T00:00:00.000Z'
 const cli = join(process.cwd(), 'supervisor/src/cli/main.ts')
@@ -76,8 +77,8 @@ it('CHK-M3-07-a: JSON reports command, task and outbox facts without writing', a
       const result = run(dir, '--json')
       expect(result.status).toBe(0)
       const status = JSON.parse(result.stdout)
-      expect(Object.keys(status).sort()).toEqual(['commands', 'github', 'lease', 'outbox', 'phases', 'recordedCommandCount', 'schemaVersion', 'tasks', 'limits', 'quota', 'budget', 'dispatch', 'brain'].sort())
-      expect(status.schemaVersion).toBe(10)
+      expect(Object.keys(status).sort()).toEqual(sortedStatusTopLevelKeys())
+      expect(status.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
       expect(status.recordedCommandCount).toBe(6)
       expect(status.commands).toEqual({ recorded: 6, applied: 1, rejected: 2, pending: 3 })
       expect(status.tasks).toEqual( [{ id: 'task-one', title: 'Example task', status: 'ready', scope: ['.'], maxAttempts: 3, timeoutMs: null, notBeforeMs: 0, blockedBy: [], phase: 'intake', dependsOn: [], waiting: null, attempts: [{ no: 1, status: 'succeeded', exitCode: 0, errorClass: null, deadlineMs: null, worker: { pid: 12345, state: 'exited', heartbeatMs: 42 }, evidence: { headSha: 'head-sha', files: [{ path: 'src/a.ts', sha256: 'abc123' }] } }, { no: 2, status: 'running', exitCode: null, errorClass: null, deadlineMs: null, worker: null, evidence: null }] }])
@@ -151,7 +152,13 @@ it('extracts counter labels from supported formats', () => {
 })
 
 it('CHK-M3-07-b: every displayed enum value has a distinct Arabic label', () => {
-  const base = { phases: [], schemaVersion: 10, recordedCommandCount: 0, lease: null, commands: { recorded: 0, applied: 0, rejected: 0, pending: 0 }, outbox: { pending: 0, done: 0, failed: 0, failedRows: [] as Array<{ key: string; kind: string; tries: number; lastError: string | null }> }, tasks: [{ id: 'task', title: 'title', status: 'ready', scope: ['.'], maxAttempts: 3, timeoutMs: null, notBeforeMs: 0, blockedBy: [], phase: 'intake', dependsOn: [], waiting: null, attempts: [{ no: 1, status: 'succeeded', exitCode: 0, errorClass: null, deadlineMs: null, worker: { pid: 12345, state: 'running', heartbeatMs: 1 }, evidence: null }] }] }
+  const base = fullMigratedStatusShape({
+    recordedCommandCount: 0,
+    lease: null,
+    commands: { recorded: 0, applied: 0, rejected: 0, pending: 0 },
+    outbox: { pending: 0, done: 0, failed: 0, failedRows: [] as Array<{ key: string; kind: string; tries: number; lastError: string | null }> },
+    tasks: [{ id: 'task', title: 'title', status: 'ready', scope: ['.'], maxAttempts: 3, timeoutMs: null, notBeforeMs: 0, blockedBy: [], phase: 'intake', dependsOn: [], waiting: null, attempts: [{ no: 1, status: 'succeeded', exitCode: 0, errorClass: null, deadlineMs: null, worker: { pid: 12345, state: 'running', heartbeatMs: 1 }, evidence: null }] }],
+  })
   const cases: Array<[readonly string[], (s: typeof base, v: string) => void]> = [
     [TaskStatusSchema.options, (s, v) => { s.tasks[0]!.status = v }],
     [AttemptStatusSchema.options, (s, v) => { s.tasks[0]!.attempts[0]!.status = v }],

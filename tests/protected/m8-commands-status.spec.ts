@@ -12,6 +12,7 @@ import { formatStatus, readStatus } from '../../supervisor/src/app/status.ts'
 import { openStore } from '../../supervisor/src/app/store.ts'
 import { acquireSupervisor } from '../../supervisor/src/app/supervisor-lease.ts'
 import type { BrainCallType, BrainOutputMap } from '../../supervisor/src/brain/schemas.ts'
+import { CURRENT_SCHEMA_VERSION } from './helpers/status-shape.ts'
 
 const cli = fileURLToPath(new URL('../../supervisor/src/cli/main.ts', import.meta.url))
 const createdAt = '2026-01-01T00:00:00.000Z'
@@ -420,7 +421,7 @@ function expectStatus(dir: string, brain: object | null) {
   const result = factory(dir, 0, 'status', '--state-dir', dir, '--json')
   const json = JSON.parse(result.stdout)
   expect(json).toEqual(status)
-  expect(json.schemaVersion).toBe(10)
+  expect(json.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
   expect(json.brain).toEqual(brain)
   expect(result.stdout).not.toContain('private-model-output')
 }

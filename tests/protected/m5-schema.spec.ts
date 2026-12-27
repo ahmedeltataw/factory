@@ -12,6 +12,13 @@ import { enqueue, runDue } from '../../supervisor/src/app/outbox.ts'
 import { formatStatus, readStatus, type Status } from '../../supervisor/src/app/status.ts'
 import { openStore } from '../../supervisor/src/app/store.ts'
 import { init } from '../../supervisor/src/app/init.ts'
+import {
+  CURRENT_ARABIC_SCHEMA_LINE,
+  CURRENT_SCHEMA_VERSION,
+  FUTURE_SCHEMA_VERSION,
+  fullMigratedStatusShape,
+  sortedStatusTopLevelKeys,
+} from './helpers/status-shape.ts'
 
 const ASCII_WHITESPACE = 'char(32, 9, 10, 13, 12, 11)'
 
@@ -136,7 +143,7 @@ describe('M5-03 Schema v7 and phase seeding contract', () => {
     const path = databasePath()
     const db = openStore(path)
     try {
-      expect(db.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 10 })
+      expect(db.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: CURRENT_SCHEMA_VERSION })
       expect(db.prepare('PRAGMA foreign_keys').get()).toMatchObject({ foreign_keys: 1 })
       expect(db.prepare('PRAGMA journal_mode').get()).toMatchObject({ journal_mode: 'wal' })
       expect(db.prepare('PRAGMA busy_timeout').get()).toMatchObject({ timeout: 5000 })
@@ -230,7 +237,7 @@ describe('M5-03 Schema v7 and phase seeding contract', () => {
       // Reopening is idempotent
       const observer = new DatabaseSync(path)
       try {
-        expect(observer.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 10 })
+        expect(observer.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: CURRENT_SCHEMA_VERSION })
       } finally {
         observer.close()
       }
@@ -298,7 +305,7 @@ describe('M5-03 Schema v7 and phase seeding contract', () => {
         timeAfterUpgrade = new Date(Date.now() + 100).toISOString()
       }
       try {
-        expect(db.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 10 })
+        expect(db.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: CURRENT_SCHEMA_VERSION })
         expect(db.prepare('PRAGMA foreign_keys').get()).toMatchObject({ foreign_keys: 1 })
         expect(db.prepare('PRAGMA journal_mode').get()).toMatchObject({ journal_mode: 'wal' })
 
@@ -491,13 +498,13 @@ describe('M5-03 Schema v7 and phase seeding contract', () => {
     }
   })
 
-  it('CHK-M5-03-b: refuses a v11 database unmodified', () => {
+  it('CHK-M5-03-b: refuses a future database unmodified', () => {
     const path = databasePath()
     const future = new DatabaseSync(path)
     future.exec(`
       CREATE TABLE future_data (value TEXT NOT NULL);
       INSERT INTO future_data VALUES ('preserved');
-      PRAGMA user_version = 11;
+      PRAGMA user_version = ${FUTURE_SCHEMA_VERSION};
     `)
     future.close()
 
@@ -545,7 +552,7 @@ describe('M5-03 Schema v7 and phase seeding contract', () => {
             second,
           `CREATE TABLE future_data (value TEXT NOT NULL);
            INSERT INTO future_data VALUES ('preserved');
-           PRAGMA user_version = 11;`,
+           PRAGMA user_version = ${FUTURE_SCHEMA_VERSION};`,
         )
       } finally {
         second.close()
@@ -573,7 +580,7 @@ describe('M5-03 Schema v7 and phase seeding contract', () => {
 
     const check = new DatabaseSync(path)
     try {
-      expect(check.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 11 })
+      expect(check.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: FUTURE_SCHEMA_VERSION })
       expect(check.prepare('SELECT value FROM future_data').get()).toMatchObject({ value: 'preserved' })
       expect(check.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'phases'").get()).toBeUndefined()
     } finally {
@@ -978,10 +985,7 @@ describe('M5-03 Schema v7 and phase seeding contract', () => {
         db.prepare("INSERT INTO workers VALUES ('attempt-1', 'nonce-1', 12345, 'exited', '/work', 42, NULL, NULL)").run()
         db.prepare("INSERT INTO evidence VALUES ('attempt-1', 'base', 'head-sha', '[{\"path\":\"src/a.ts\",\"sha256\":\"abc123\"}]', 'out', 'err', 'now')").run()
 
-        const expectedStatus = {
-          phases: [],
-          schemaVersion: 10,
-          limits: null, quota: null, budget: null, dispatch: 'open', brain: null,
+        const expectedStatus = fullMigratedStatusShape({
           recordedCommandCount: 6,
           commands: { recorded: 6, applied: 1, rejected: 2, pending: 3 },
           lease: {
@@ -1028,14 +1032,13 @@ describe('M5-03 Schema v7 and phase seeding contract', () => {
             },
           ],
           outbox: { pending: 1, done: 2, failed: 3, failedRows: [{ key: 'failed-1', kind: 'extra', tries: 0, lastError: null }, { key: 'failed-2', kind: 'extra', tries: 0, lastError: null }, { key: 'failed-3', kind: 'extra', tries: 0, lastError: null }] },
-          github: null,
-        }
+        })
 
         const status = readStatus(dir, { nowMs: 2000, staleAfterMs: 500 }) as unknown as Record<string, unknown>
         expect(status).toEqual(expectedStatus)
 
         const arabic = formatStatus(status as unknown as Status)
-        expect(arabic).toContain('إصدار المخطط: 10')
+        expect(arabic).toContain(CURRENT_ARABIC_SCHEMA_LINE)
         expect(arabic).toContain('عدد الأوامر المسجلة: 6')
         expect(arabic).toContain('Example task')
         expect(arabic).toContain('task-one')
@@ -1052,7 +1055,7 @@ describe('M5-03 Schema v7 and phase seeding contract', () => {
         })
         expect(cliResult.status).toBe(0)
         const cliJson = JSON.parse(cliResult.stdout)
-        expect(Object.keys(cliJson).sort()).toEqual(['commands', 'github', 'lease', 'outbox', 'phases', 'recordedCommandCount', 'schemaVersion', 'tasks', 'limits', 'quota', 'budget', 'dispatch', 'brain'].sort())
+        expect(Object.keys(cliJson).sort()).toEqual(sortedStatusTopLevelKeys())
         expect(cliJson).toEqual(expectedStatus)
         expect(cliResult.stdout).not.toContain('private-payload')
         expect(cliResult.stdout).not.toContain('nonce-1')

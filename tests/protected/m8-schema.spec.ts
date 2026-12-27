@@ -11,6 +11,13 @@ import { acquireSupervisor } from '../../supervisor/src/app/supervisor-lease.ts'
 import { enqueue, runDue } from '../../supervisor/src/app/outbox.ts'
 import { formatStatus, readStatus, type Status } from '../../supervisor/src/app/status.ts'
 import { openStore } from '../../supervisor/src/app/store.ts'
+import {
+  CURRENT_ARABIC_SCHEMA_LINE,
+  CURRENT_SCHEMA_VERSION,
+  FUTURE_SCHEMA_VERSION,
+  fullMigratedStatusShape,
+  sortedStatusTopLevelKeys,
+} from './helpers/status-shape.ts'
 
 const ASCII_WHITESPACE = 'char(32, 9, 10, 13, 12, 11)'
 
@@ -156,7 +163,7 @@ const v9Tables = [
 it('CHK-M8-01-a: fresh and v9 databases upgrade to v10 without data loss and preserve constraints', () => {
   const fresh = openStore(databasePath())
   try {
-    expect(fresh.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 })
+    expect(fresh.prepare('PRAGMA user_version').get()).toEqual({ user_version: CURRENT_SCHEMA_VERSION })
     const tables = (fresh.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('brain_calls','brain_call_attempts','brain_overrides') ORDER BY name").all() as Array<{ name: string }>).map(r => r.name)
     expect(tables).toEqual(['brain_call_attempts', 'brain_calls', 'brain_overrides'])
     const indexes = (fresh.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='brain_calls_project_type'").all() as Array<{ name: string }>).map(r => r.name)
@@ -174,7 +181,7 @@ it('CHK-M8-01-a: fresh and v9 databases upgrade to v10 without data loss and pre
   for (let pass = 0; pass < 2; pass++) {
     const db = openStore(path)
     try {
-      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 })
+      expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: CURRENT_SCHEMA_VERSION })
       for (const name of v9Tables) {
         expect(db.prepare(`SELECT * FROM ${name}`).all()).toEqual(beforeRows[name])
       }
@@ -210,7 +217,7 @@ it('CHK-M8-01-a: fresh and v9 databases upgrade to v10 without data loss and pre
   }
 })
 
-it('CHK-M8-01-b: migration-10 failure rolls back leaving v9 untouched and v11 is refused unmodified', () => {
+it('CHK-M8-01-b: migration-10 failure rolls back leaving v9 untouched and a future version is refused unmodified', () => {
   const path = databasePath()
   fixture(path)
   const before = new DatabaseSync(path)
@@ -259,7 +266,7 @@ it('CHK-M8-01-b: migration-10 failure rolls back leaving v9 untouched and v11 is
   const futurePath = databasePath()
   const future = new DatabaseSync(futurePath)
   try {
-    future.exec("CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES ('preserved'); PRAGMA user_version = 11")
+    future.exec(`CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES ('preserved'); PRAGMA user_version = ${FUTURE_SCHEMA_VERSION}`)
   } finally {
     future.close()
   }
@@ -267,14 +274,14 @@ it('CHK-M8-01-b: migration-10 failure rolls back leaving v9 untouched and v11 is
   const beforeHash = hash()
   let futureOpened: DatabaseSync | undefined
   try {
-    expect(() => { futureOpened = openStore(futurePath) }).toThrow('unsupported schema version 11')
+    expect(() => { futureOpened = openStore(futurePath) }).toThrow(`unsupported schema version ${FUTURE_SCHEMA_VERSION}`)
   } finally {
     futureOpened?.close()
   }
   expect(hash()).toBe(beforeHash)
   const probe = new DatabaseSync(futurePath)
   try {
-    expect(probe.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 })
+    expect(probe.prepare('PRAGMA user_version').get()).toEqual({ user_version: FUTURE_SCHEMA_VERSION })
     expect(probe.prepare('SELECT * FROM future_data').all()).toEqual([{ value: 'preserved' }])
   } finally {
     probe.close()
@@ -484,7 +491,7 @@ it('CHK-M8-01-d: status on a v10 DB with M7-shaped data gives the M7 output with
       db.prepare("INSERT INTO workers VALUES ('attempt-1', 'nonce-1', 12345, 'exited', '/work', 42, NULL, NULL)").run()
       db.prepare("INSERT INTO evidence VALUES ('attempt-1', 'base', 'head-sha', '[{\"path\":\"src/a.ts\",\"sha256\":\"abc123\"}]', 'out', 'err', 'now')").run()
 
-      const expectedStatus = {
+      const expectedStatus = fullMigratedStatusShape({
         phases: [
           { name: 'intake', ord: 1, status: 'open', openedAt: '2026-11-10T00:00:00.000Z', closedAt: null, tasks: { ready: 1, progress: 0, blocked: 0, failed: 0, done: 0, dropped: 0 } },
           { name: 'development', ord: 2, status: 'locked', openedAt: null, closedAt: null, tasks: { ready: 0, progress: 0, blocked: 0, failed: 0, done: 0, dropped: 0 } },
@@ -492,8 +499,6 @@ it('CHK-M8-01-d: status on a v10 DB with M7-shaped data gives the M7 output with
           { name: 'devops', ord: 4, status: 'locked', openedAt: null, closedAt: null, tasks: { ready: 0, progress: 0, blocked: 0, failed: 0, done: 0, dropped: 0 } },
           { name: 'handover', ord: 5, status: 'locked', openedAt: null, closedAt: null, tasks: { ready: 0, progress: 0, blocked: 0, failed: 0, done: 0, dropped: 0 } },
         ],
-        schemaVersion: 10,
-        limits: null, quota: null, budget: null, dispatch: 'open', brain: null,
         recordedCommandCount: 6,
         commands: { recorded: 6, applied: 1, rejected: 2, pending: 3 },
         lease: {
@@ -540,14 +545,13 @@ it('CHK-M8-01-d: status on a v10 DB with M7-shaped data gives the M7 output with
           },
         ],
         outbox: { pending: 1, done: 2, failed: 3, failedRows: [{ key: 'failed-1', kind: 'extra', tries: 0, lastError: null }, { key: 'failed-2', kind: 'extra', tries: 0, lastError: null }, { key: 'failed-3', kind: 'extra', tries: 0, lastError: null }] },
-        github: null,
-      }
+      })
 
       const status = readStatus(dir, { nowMs: 2000, staleAfterMs: 500 }) as unknown as Record<string, unknown>
       expect(status).toEqual(expectedStatus)
 
       const arabic = formatStatus(status as unknown as Status)
-      expect(arabic).toContain('إصدار المخطط: 10')
+      expect(arabic).toContain(CURRENT_ARABIC_SCHEMA_LINE)
       expect(arabic).toContain('عدد الأوامر المسجلة: 6')
       expect(arabic).toContain('Example task')
       expect(arabic).toContain('task-one')
@@ -564,7 +568,7 @@ it('CHK-M8-01-d: status on a v10 DB with M7-shaped data gives the M7 output with
       })
       expect(cliResult.status).toBe(0)
       const cliJson = JSON.parse(cliResult.stdout)
-      expect(Object.keys(cliJson).sort()).toEqual(['commands', 'github', 'lease', 'outbox', 'phases', 'recordedCommandCount', 'schemaVersion', 'tasks', 'limits', 'quota', 'budget', 'dispatch', 'brain'].sort())
+      expect(Object.keys(cliJson).sort()).toEqual(sortedStatusTopLevelKeys())
       expect(cliJson).toEqual(expectedStatus)
       expect(cliResult.stdout).not.toContain('private-payload')
       expect(cliResult.stdout).not.toContain('nonce-1')
