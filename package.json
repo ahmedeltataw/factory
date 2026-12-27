@@ -12,8 +12,11 @@
     "node": ">=24"
   },
   "scripts": {
+    "check": "node scripts/check.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "node scripts/host-lock.mjs --label test-suite -- vitest run",
+    "mutate:files": "node scripts/run-mutation-parallel.mjs",
+    "hooks:install": "node scripts/install-hooks.mjs",
     "build": "tsdown"
   },
   "devDependencies": {
