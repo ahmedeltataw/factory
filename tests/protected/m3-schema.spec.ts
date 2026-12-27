@@ -8,6 +8,11 @@ import { appendCommand } from '../../supervisor/src/app/commands.ts'
 import { formatStatus, readStatus } from '../../supervisor/src/app/status.ts'
 import { openStore } from '../../supervisor/src/app/store.ts'
 import { acquireSupervisor } from '../../supervisor/src/app/supervisor-lease.ts'
+import {
+  CURRENT_ARABIC_SCHEMA_LINE,
+  CURRENT_SCHEMA_VERSION,
+  FUTURE_SCHEMA_VERSION,
+} from './helpers/status-shape.ts'
 
 const directories: string[] = []
 function databaseDir(): string {
@@ -35,7 +40,7 @@ describe('M3-01 Schema v5 contract', () => {
     const path = databasePath()
     const db = openStore(path)
     try {
-      expect(db.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 10 })
+      expect(db.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: CURRENT_SCHEMA_VERSION })
       expect(db.prepare('PRAGMA foreign_keys').get()).toMatchObject({ foreign_keys: 1 })
       expect(db.prepare('PRAGMA journal_mode').get()).toMatchObject({ journal_mode: 'wal' })
       expect(db.prepare('PRAGMA busy_timeout').get()).toMatchObject({ timeout: 5000 })
@@ -60,7 +65,7 @@ describe('M3-01 Schema v5 contract', () => {
       // Reopening is idempotent
       const observer = new DatabaseSync(path)
       try {
-        expect(observer.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 10 })
+        expect(observer.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: CURRENT_SCHEMA_VERSION })
       } finally {
         observer.close()
       }
@@ -102,7 +107,7 @@ describe('M3-01 Schema v5 contract', () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       const db = openStore(path)
       try {
-        expect(db.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 10 })
+        expect(db.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: CURRENT_SCHEMA_VERSION })
         expect(db.prepare('PRAGMA foreign_keys').get()).toMatchObject({ foreign_keys: 1 })
         expect(db.prepare('PRAGMA journal_mode').get()).toMatchObject({ journal_mode: 'wal' })
         expect(db.prepare('SELECT name FROM projects WHERE id = ?').get('p1')).toMatchObject({ name: 'Alpha' })
@@ -209,13 +214,13 @@ describe('M3-01 Schema v5 contract', () => {
     }
   })
 
-  it('CHK-M3-01-b: refuses a v11 database unmodified', () => {
+  it('CHK-M3-01-b: refuses a future database unmodified', () => {
     const path = databasePath()
     const future = new DatabaseSync(path)
     future.exec(`
       CREATE TABLE future_data (value TEXT NOT NULL);
       INSERT INTO future_data VALUES ('preserved');
-      PRAGMA user_version = 11;
+      PRAGMA user_version = ${FUTURE_SCHEMA_VERSION};
     `)
     future.close()
 
@@ -230,7 +235,7 @@ describe('M3-01 Schema v5 contract', () => {
     try {
       expect(() => {
         unexpectedDb = openStore(path)
-      }).toThrow('store: unsupported schema version 11')
+      }).toThrow(`store: unsupported schema version ${FUTURE_SCHEMA_VERSION}`)
     } finally {
       unexpectedDb?.close()
     }
@@ -258,7 +263,7 @@ describe('M3-01 Schema v5 contract', () => {
       simulatedVersionChangeOccurred = true
       const second = new DatabaseSync(path)
       try {
-        origExec.call(second, 'PRAGMA user_version = 11')
+        origExec.call(second, `PRAGMA user_version = ${FUTURE_SCHEMA_VERSION}`)
       } finally {
         second.close()
       }
@@ -275,7 +280,7 @@ describe('M3-01 Schema v5 contract', () => {
     try {
       expect(() => {
         unexpectedDb = openStore(path)
-      }).toThrow(/unsupported schema version 11/i)
+      }).toThrow(new RegExp(`unsupported schema version ${FUTURE_SCHEMA_VERSION}`, 'i'))
     } finally {
       unexpectedDb?.close()
       DatabaseSync.prototype.exec = origExec
@@ -285,7 +290,7 @@ describe('M3-01 Schema v5 contract', () => {
 
     const check = new DatabaseSync(path)
     try {
-      expect(check.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: 11 })
+      expect(check.prepare('PRAGMA user_version').get()).toMatchObject({ user_version: FUTURE_SCHEMA_VERSION })
       const v5TableNames = ['project_config', 'command_outcomes', 'tasks', 'attempts', 'workers', 'outbox', 'evidence']
       for (const name of v5TableNames) {
         expect(check.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name)).toBeUndefined()
@@ -763,12 +768,12 @@ describe('M3-01 Schema v5 contract', () => {
       const noLeaseStatus = readStatus(dir, { nowMs: 2000, staleAfterMs: 500 })
       expect(fileHash(path)).toBe(beforeHash)
       expect(m2Status(noLeaseStatus)).toEqual({
-        schemaVersion: 10,
+        schemaVersion: CURRENT_SCHEMA_VERSION,
         recordedCommandCount: 2,
         lease: null,
       })
       const noLeaseArabic = formatStatus(noLeaseStatus)
-      expect(noLeaseArabic).toContain('إصدار المخطط: 10')
+      expect(noLeaseArabic).toContain(CURRENT_ARABIC_SCHEMA_LINE)
       expect(noLeaseArabic).toContain('عدد الأوامر المسجلة: 2')
       expect(noLeaseArabic).toContain('الملكية: غير موجود')
 
@@ -777,7 +782,7 @@ describe('M3-01 Schema v5 contract', () => {
       try {
         const activeStatus = readStatus(dir, { nowMs: 2000, staleAfterMs: 500 })
         expect(m2Status(activeStatus)).toEqual({
-          schemaVersion: 10,
+          schemaVersion: CURRENT_SCHEMA_VERSION,
           recordedCommandCount: 2,
           lease: {
             ownerId: handle.ownerId,
@@ -790,7 +795,7 @@ describe('M3-01 Schema v5 contract', () => {
         expect(JSON.stringify(activeStatus)).not.toContain('never-disclosed')
 
         const activeArabic = formatStatus(activeStatus)
-        expect(activeArabic).toContain('إصدار المخطط: 10')
+        expect(activeArabic).toContain(CURRENT_ARABIC_SCHEMA_LINE)
         expect(activeArabic).toContain('عدد الأوامر المسجلة: 2')
         expect(activeArabic).toContain(
           `الملكية: المالك="${handle.ownerId}", الجيل=${handle.generation}, وقت النبض (Unix timestamp)=1800 ميلي ثانية, الحالة=نشط, حداثة النبض=حديث (لا يشكل دليلاً على أن العملية قيد التشغيل)`,

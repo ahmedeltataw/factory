@@ -33,6 +33,7 @@ import {
   type BrainCallType,
   type BrainOutputMap,
 } from '../../supervisor/src/brain/schemas.ts'
+import { CURRENT_SCHEMA_VERSION } from './helpers/status-shape.ts'
 
 type Fixture = (typeof BRAIN_EVAL_FIXTURES)[number]
 type Output = BrainOutputMap[BrainCallType]
@@ -276,7 +277,7 @@ describe('M8-06 Brain evaluations', () => {
   beforeAll(() => {
     directory = mkdtempSync(join(tmpdir(), 'm8-fixtures-'))
     db = openStore(join(directory, 'brain.sqlite'))
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(10)
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(CURRENT_SCHEMA_VERSION)
     db.prepare('INSERT INTO projects (id, name, created_at) VALUES (?, ?, ?)').run(projectId, 'Fixtures', now())
   })
   afterAll(() => {

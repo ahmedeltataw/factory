@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { openStore } from '../../supervisor/src/app/store.ts'
 import { formatStatus, readStatus, type Status } from '../../supervisor/src/app/status.ts'
+import { CURRENT_SCHEMA_VERSION } from './helpers/status-shape.ts'
 
 const cli = join(process.cwd(), 'supervisor/src/cli/main.ts')
 const stamp = '2026-01-01T00:00:00.000Z'
@@ -160,7 +161,7 @@ it('CHK-M4-07-d: watch emits three independent read-only snapshots', async () =>
       expect(hash(path)).toBe(afterWriteHash)
       expect(walSize(path)).toBeLessThanOrEqual(afterWriteWal)
       const db = new DatabaseSync(path, { readOnly: true })
-      try { expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 }) } finally { db.close() }
+      try { expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: CURRENT_SCHEMA_VERSION }) } finally { db.close() }
       expect(before).not.toBe(afterWriteHash)
       expect(beforeWal).toBe(0)
     } finally { clearTimeout(timeout); child.kill(); await exit.catch(() => {}) }
