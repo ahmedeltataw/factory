@@ -1,5 +1,5 @@
 // Keep the protected contract independent of the supervisor's version and keys.
-export const CURRENT_SCHEMA_VERSION = 10 as const
+export const CURRENT_SCHEMA_VERSION = 11 as const
 export const CURRENT_ARABIC_SCHEMA_LINE = `إصدار المخطط: ${CURRENT_SCHEMA_VERSION}`
 export const FUTURE_SCHEMA_VERSION = CURRENT_SCHEMA_VERSION + 1
 

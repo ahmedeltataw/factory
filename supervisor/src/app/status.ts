@@ -23,7 +23,7 @@ import { check, budgetUsage, type BudgetLevel, type BudgetStatus } from './quota
 import { BRAIN_CALL_TYPES, type BrainCallType } from '../brain/schemas.ts'
 
 /** Storage schema version this status reader supports: the M8 storage schema (v10). */
-const SCHEMA_VERSION = 10
+const SCHEMA_VERSION = 11
 
 const BRAIN_CALL_STATUSES = [
   'pending',
@@ -167,7 +167,7 @@ interface GitHubStatus {
 }
 
 export interface Status {
-  readonly schemaVersion: 10
+  readonly schemaVersion: 11
   readonly github?: GitHubStatus | null
   readonly recordedCommandCount: number
   readonly lease: null | Lease
