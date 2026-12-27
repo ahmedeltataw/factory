@@ -22,7 +22,8 @@
     "supervisor/src/brain/cards.ts",
     "supervisor/src/brain/prompt-prefix.ts",
     "supervisor/src/brain/runner.ts",
-    "supervisor/src/brain/triggers.ts"
+    "supervisor/src/brain/triggers.ts",
+    "supervisor/src/cli/output.ts"
   ],
   "testRunner": "vitest",
   "plugins": [

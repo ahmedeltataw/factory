@@ -236,8 +236,8 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
       'role: .dot',
       'layer: project',
       'card_version: 0.0.0',
-      "capabilities: ['']",
-      'forbidden_paths: [single]',
+      "capabilities: ['cap1']",
+      "forbidden_paths: ['', single]",
       '---',
       '',
     ].join('\n')
@@ -246,8 +246,8 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
     if (res3.ok) {
       expect(res3.card.metadata.card_id).toBe('-')
       expect(res3.card.metadata.role).toBe('.dot')
-      expect(res3.card.metadata.capabilities).toEqual([''])
-      expect(res3.card.metadata.forbidden_paths).toEqual(['single'])
+      expect(res3.card.metadata.capabilities).toEqual(['cap1'])
+      expect(res3.card.metadata.forbidden_paths).toEqual(['', 'single'])
     }
   })
 
@@ -259,10 +259,10 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
       'layer: core',
       'card_version: 1.0.0',
       'capabilities:',
+      '  - real capability',
+      'forbidden_paths:',
       '  - ""',
       "  - ''",
-      '  - real capability',
-      'forbidden_paths: []',
       '---',
       'Body',
     ].join('\n')
@@ -271,7 +271,8 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
     if (validRes.ok) {
       expect(validRes.card.metadata.card_id).toBe('id#1')
       expect(validRes.card.metadata.role).toBe('role#2')
-      expect(validRes.card.metadata.capabilities).toEqual(['', '', 'real capability'])
+      expect(validRes.card.metadata.capabilities).toEqual(['real capability'])
+      expect(validRes.card.metadata.forbidden_paths).toEqual(['', ''])
     }
 
     for (const emptyItem of ['  -', '  -   ', '  - # comment']) {
@@ -319,9 +320,11 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
       "role: '&anchor'",
       'layer: core',
       'card_version: 1.0.0',
-      'capabilities: ["*alias", "|", ">", "%YAML", \'@user\']',
+      'capabilities: ["*alias", "%YAML", \'@user\']',
       'forbidden_paths:',
       '  - "!path"',
+      '  - "|"',
+      '  - ">"',
       "  - '@dir'",
       '---',
       'Body',
@@ -331,8 +334,8 @@ describe('M8-04 cards.ts frontmatter parser and validation', () => {
     if (validRes.ok) {
       expect(validRes.card.metadata.card_id).toBe('!tag')
       expect(validRes.card.metadata.role).toBe('&anchor')
-      expect(validRes.card.metadata.capabilities).toEqual(['*alias', '|', '>', '%YAML', '@user'])
-      expect(validRes.card.metadata.forbidden_paths).toEqual(['!path', '@dir'])
+      expect(validRes.card.metadata.capabilities).toEqual(['*alias', '%YAML', '@user'])
+      expect(validRes.card.metadata.forbidden_paths).toEqual(['!path', '|', '>', '@dir'])
     }
   })
 
@@ -1105,9 +1108,10 @@ describe('M8-04 builder review findings 1-8 regression tests', () => {
       'role: why?',
       'layer: core',
       'card_version: 1.0.0',
-      'capabilities: ["lint: true", https://x, "?", \'?\', why?]',
+      'capabilities: ["lint: true", https://x, why?]',
       'forbidden_paths:',
       '  - "?"',
+      "  - '?'",
       '  - why?',
       '---',
       'Body',
@@ -1117,8 +1121,8 @@ describe('M8-04 builder review findings 1-8 regression tests', () => {
     if (acceptedRes.ok) {
       expect(acceptedRes.card.metadata.card_id).toBe('a:b')
       expect(acceptedRes.card.metadata.role).toBe('why?')
-      expect(acceptedRes.card.metadata.capabilities).toEqual(['lint: true', 'https://x', '?', '?', 'why?'])
-      expect(acceptedRes.card.metadata.forbidden_paths).toEqual(['?', 'why?'])
+      expect(acceptedRes.card.metadata.capabilities).toEqual(['lint: true', 'https://x', 'why?'])
+      expect(acceptedRes.card.metadata.forbidden_paths).toEqual(['?', '?', 'why?'])
     }
   })
 

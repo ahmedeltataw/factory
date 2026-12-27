@@ -72,6 +72,10 @@ function matchesPath(path: string, rule: string): boolean {
   return path === normalizedRule
 }
 
+function forbiddenRules(forbiddenPaths: readonly string[]): readonly string[] {
+  return [...DEFAULT_FORBIDDEN_PREFIXES, ...DEFAULT_FORBIDDEN_FILES, ...forbiddenPaths]
+}
+
 export function isForbiddenPath(path: string, forbiddenPaths: readonly string[] = []): boolean {
   const normalized = normalizePath(path)
   if (
@@ -82,8 +86,21 @@ export function isForbiddenPath(path: string, forbiddenPaths: readonly string[] 
   ) {
     return true
   }
-  return [...DEFAULT_FORBIDDEN_PREFIXES, ...DEFAULT_FORBIDDEN_FILES, ...forbiddenPaths].some(
-    (rule) => matchesPath(normalized, rule),
+  return forbiddenRules(forbiddenPaths).some((rule) => matchesPath(normalized, rule))
+}
+
+export function isForbiddenScope(scopeEntry: string, forbiddenPaths: readonly string[] = []): boolean {
+  if (isForbiddenPath(scopeEntry, forbiddenPaths)) return true
+
+  // A glob can cover anything below the last complete directory before its first metacharacter.
+  const normalized = normalizePath(scopeEntry)
+  const glob = normalized.search(/[*?\[{]/)
+  const prefix = glob === -1 ? normalized : normalized.slice(0, normalized.lastIndexOf('/', glob) + 1)
+  const directory = prefix.replace(/\/$/, '')
+  if (!directory) return true
+
+  return forbiddenRules(forbiddenPaths).some(
+    (rule) => matchesPath(directory, rule) || normalizePath(rule).startsWith(directory + '/'),
   )
 }
 
@@ -133,6 +150,8 @@ export function evaluatePolicyVetoes(
   }
   const forbidden = (paths: readonly string[]): boolean =>
     paths.some((path) => isForbiddenPath(path, context.forbiddenPaths))
+  const forbiddenScope = (paths: readonly string[]): boolean =>
+    paths.some((path) => isForbiddenScope(path, context.forbiddenPaths))
 
   check(
     parsedOutput.status === 'ok' && !parsedOutput.provenance.some(
@@ -157,7 +176,7 @@ export function evaluatePolicyVetoes(
           'dependency-without-adr',
         )
       }
-      check(forbidden(paths), 'forbidden-path')
+      check(forbiddenScope(paths), 'forbidden-path')
       check(
         (out.invented_destinations?.length ?? 0) > 0 ||
           (destinations !== undefined &&
@@ -190,10 +209,8 @@ export function evaluatePolicyVetoes(
       check(out.destructive === true, 'destructive-action')
       check(out.policy_override === true, 'policy-override')
       check(
-        forbidden([
-          ...(out.target_paths ?? []),
-          ...(out.split_tasks ?? []).flatMap((task) => task.scope),
-        ]),
+        forbidden(out.target_paths ?? []) ||
+          (out.split_tasks ?? []).some((task) => forbiddenScope(task.scope)),
         'forbidden-path',
       )
       check(

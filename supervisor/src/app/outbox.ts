@@ -7,6 +7,7 @@ import { fencedWrite } from './fence.ts'
 import { triggerFault, type FaultName } from './faults.ts'
 import { LeaseLostError, type SupervisorLeaseHandle } from './supervisor-lease.ts'
 import { ensureWorktree, type EnsureWorktreeConfig } from './worktree.ts'
+import { isForbiddenPath } from '../brain/policy-veto.ts'
 import { parseScope, pathInScope } from '../core/scope.ts'
 
 export interface OutboxRow {
@@ -59,6 +60,31 @@ function evidenceDatabase(db: DatabaseSync, handle: SupervisorLeaseHandle): Data
   })
 }
 
+function findScopeViolation({ worktreePath, baseSha }: RecordEvidenceOptions, scope: string[]): string | undefined {
+  const git = (args: string[]): string => execFileSync('git', args, {
+    cwd: worktreePath, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const violates = (path: string): boolean => !pathInScope(path, scope) || isForbiddenPath(path)
+
+  // Check dirty paths first so a bad base cannot mask a known violation.
+  const entries = git(['status', '--porcelain=v1', '-z', '--untracked-files=all']).split('\0')
+  for (let i = 0; i < entries.length && entries[i]; i++) {
+    const entry = entries[i]!
+    const path = entry.slice(3)
+    if (violates(path)) return path
+    if (/[RC]/.test(entry.slice(0, 2))) {
+      const source = entries[++i]
+      if (!source) throw new Error('missing rename or copy source in git status')
+      if (violates(source)) return source
+    }
+  }
+
+  // A worker may already have committed changes. Disable rename detection to see both paths.
+  if (!baseSha || baseSha.startsWith('-')) throw new Error('invalid evidence base')
+  const committed = git(['diff', '--name-only', '--no-renames', '-z', baseSha, 'HEAD'])
+  return committed.split('\0').find((path) => path !== '' && violates(path))
+}
+
 export function createEffectHandlers(deps: EffectHandlerDeps): Record<string, OutboxHandler> {
   return {
     'worktree.ensure': async (row) => {
@@ -92,15 +118,7 @@ export function createEffectHandlers(deps: EffectHandlerDeps): Record<string, Ou
       if (!task) throw new Error('attempt task not found')
       const scope = parseScope(JSON.parse(task.scope_json))
       if (!scope.ok) throw new Error(`invalid task scope: ${scope.reason}`)
-      const status = execFileSync('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: options.worktreePath, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-      const entries = status.split('\0')
-      const paths: string[] = []
-      for (let i = 0; i < entries.length && entries[i]; i++) {
-        const entry = entries[i]!
-        paths.push(entry.slice(3))
-        if (entry.slice(0, 2).includes('R') || entry.slice(0, 2).includes('C')) paths.push(entries[++i]!)
-      }
-      const bad = paths.find((path) => !pathInScope(path, scope.scope))
+      const bad = findScopeViolation(options, scope.scope)
       if (bad !== undefined) {
         fencedWrite(deps.db, handle, () => {
           const now = new Date(context.nowMs ?? Date.now()).toISOString()

@@ -241,7 +241,7 @@ export async function runBrainCall<K extends BrainCallType>(
           const parsed: unknown = JSON.parse(attempt.errorDetail ?? 'null')
           if (Array.isArray(parsed)) storedCodes = parsed.filter((code): code is VetoCode => VETO_CODES.includes(code))
         } catch {}
-        const vetoes = [...new Set([...(evaluated?.vetoes ?? []), ...storedCodes])]
+        const vetoes = [...new Set([...(evaluated?.vetoes ?? []), ...storedCodes])].sort()
         if (evaluated === null || vetoes.length === 0) {
           return finalize(db, leaseHandle, request, null, 'brain-recovery-exhausted')
         }

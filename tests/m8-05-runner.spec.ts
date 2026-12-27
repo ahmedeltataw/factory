@@ -239,7 +239,7 @@ describe('M8-05 stateless Brain runner', () => {
     expect(port.invocations).toHaveLength(1)
   })
 
-  it('CHK-M8-05-c unions re-evaluated vetoes first without duplicates', async () => {
+  it('CHK-M8-05-c unions re-evaluated and stored vetoes sorted without duplicates', async () => {
     const input = request()
     seedPending(input)
     seedAttempts(input, [{ stage: 'primary', outcome: 'vetoed',
@@ -248,7 +248,7 @@ describe('M8-05 stateless Brain runner', () => {
     }])
     const port = new FakeBrainPort()
     const result = await runBrainCall(db, null, port, input)
-    const vetoes = ['missing-evidence', 'waive-acceptance-criteria', 'forbidden-path']
+    const vetoes = ['forbidden-path', 'missing-evidence', 'waive-acceptance-criteria']
     expect(result).toMatchObject({ status: 'vetoed', vetoes })
     expect(result.finalOutput?.policy_check).toEqual({ allowed: false, vetoes })
     expect(port.invocations).toHaveLength(0)

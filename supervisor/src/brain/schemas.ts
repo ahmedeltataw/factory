@@ -29,6 +29,15 @@ const ProvenanceItemSchema = z
   })
   .strict()
 
+export const PolicyVetoContextSchema = z.strictObject({
+  forbiddenPaths: z.array(z.string()).optional(),
+  allowedDestinations: z.array(z.string()).optional(),
+  existingTaskIds: z.array(z.string()).optional(),
+  risk: RiskSchema.optional(),
+  openS0S1Count: z.number().nonnegative().refine(Number.isInteger, 'Expected an integer').optional(),
+  missingEvidence: z.array(z.string()).optional(),
+})
+
 const PolicyCheckSchema = z
   .object({
     allowed: z.boolean(),
@@ -227,7 +236,7 @@ export const CardMetadataSchema = z
     role: z.string(),
     layer: z.enum(['core', 'stack', 'project']),
     card_version: StrictSemverSchema,
-    capabilities: z.array(z.string()),
+    capabilities: z.array(z.string().min(1).regex(/[\p{L}\p{N}]/u)),
     forbidden_paths: z.array(z.string()),
   })
   .strict()

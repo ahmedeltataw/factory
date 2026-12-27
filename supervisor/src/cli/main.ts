@@ -313,7 +313,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
 
   const allowed =
     action === 'validate'
-      ? ['--type', '--file', '--json']
+      ? ['--type', '--file', '--context', '--json']
       : action === 'prompt'
         ? ['--type', '--card', '--stack', '--project', '--bundle', '--json']
         : ['--state-dir', '--author', '--reason', '--scope', '--call-id', '--expires-at', '--adr', '--command-id', '--json']
@@ -336,7 +336,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
   }
 
   if (action === 'validate') {
-    const { BRAIN_CALL_TYPES, validateBrainOutput } = await import('../brain/schemas.ts')
+    const { BRAIN_CALL_TYPES, PolicyVetoContextSchema, validateBrainOutput } = await import('../brain/schemas.ts')
     const { evaluatePolicyVetoes } = await import('../brain/policy-veto.ts')
     const callType = values['--type']
     const filePath = values['--file']
@@ -365,7 +365,31 @@ async function runBrain(argv: readonly string[]): Promise<number> {
     if (!validation.ok) {
       return reject(`فشل التحقق من مخطط المخرجات: ${validation.errors.map(sanitizeCliDetail).join('; ')}`, validation.errors)
     }
-    const veto = evaluatePolicyVetoes(typedCall, validation.data)
+    const contextPath = values['--context']
+    let context: import('../brain/policy-veto.ts').PolicyVetoContext | undefined
+    if (contextPath !== undefined) {
+      let contextRaw: string
+      try {
+        contextRaw = readFileSync(contextPath, 'utf8')
+      } catch (error) {
+        return reject(`تعذرت قراءة ملف السياق (unreadable-context): ${sanitizeCliDetail(error)}`, ['unreadable-context'])
+      }
+      let contextInput: unknown
+      try {
+        contextInput = JSON.parse(contextRaw)
+      } catch (error) {
+        return reject(`تنسيق JSON للسياق غير صالح (malformed-context-json): ${sanitizeCliDetail(error)}`, ['malformed-context-json'])
+      }
+      const result = PolicyVetoContextSchema.safeParse(contextInput)
+      if (!result.success) {
+        const details = result.error.issues.map((issue) => sanitizeCliDetail(
+          [...issue.path, issue.message].join(': '),
+        ))
+        return reject(`سياق السياسة غير صالح (invalid-context): ${details.join('; ')}`, ['invalid-context'])
+      }
+      context = result.data
+    }
+    const veto = evaluatePolicyVetoes(typedCall, validation.data, context)
     if (json) {
       writeCliJson({ allowed: veto.allowed, vetoes: veto.vetoes })
     } else if (veto.allowed) {
