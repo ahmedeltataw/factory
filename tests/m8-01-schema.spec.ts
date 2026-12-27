@@ -277,7 +277,7 @@ describe('M8-01 brain audit constraints', () => {
     }
   })
 
-  it('keeps earlier audit guards and live-attempt uniqueness enforced on a fresh v10 store', () => {
+  it('keeps earlier audit guards and live-attempt uniqueness enforced on a fresh v11 store', () => {
     db.exec(`
       INSERT INTO command_outcomes VALUES ('c1', 'applied', NULL, 1, 'now');
       INSERT INTO attempts (id, task_id, attempt_no, status, lease_generation)
@@ -300,12 +300,12 @@ describe('M8-01 brain audit constraints', () => {
 })
 
 describe('M8-01 transactional store opening', () => {
-  it('enables storage settings and reopens a completed v10 database unchanged', () => {
+  it('enables storage settings and reopens a completed v11 database unchanged', () => {
     const path = databasePath()
     for (let pass = 0; pass < 2; pass++) {
       const db = openStore(path)
       try {
-        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 10 })
+        expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 11 })
         expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
         expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 })
         expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' })
@@ -342,21 +342,21 @@ describe('M8-01 transactional store opening', () => {
     } finally { db.close() }
   })
 
-  it('refuses v11 before WAL changes and rechecks the version after acquiring the transaction', () => {
+  it('refuses v12 before WAL changes and rechecks the version after acquiring the transaction', () => {
     const path = databasePath()
     const future = new DatabaseSync(path)
-    future.exec("CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES ('preserved'); PRAGMA user_version = 11")
+    future.exec("CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES ('preserved'); PRAGMA user_version = 12")
     future.close()
     const before = readFileSync(path)
-    expect(() => openStore(path)).toThrow('store: unsupported schema version 11')
+    expect(() => openStore(path)).toThrow('store: unsupported schema version 12')
     expect(readFileSync(path)).toEqual(before)
 
     const exec = DatabaseSync.prototype.exec
     vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql: string) {
-      if (sql === 'BEGIN IMMEDIATE') exec.call(this, 'PRAGMA user_version = 11')
+      if (sql === 'BEGIN IMMEDIATE') exec.call(this, 'PRAGMA user_version = 12')
       return exec.call(this, sql)
     })
-    expect(() => openStore(databasePath())).toThrow('store: unsupported schema version 11')
+    expect(() => openStore(databasePath())).toThrow('store: unsupported schema version 12')
   })
 
   it('refuses non-WAL stores', () => {

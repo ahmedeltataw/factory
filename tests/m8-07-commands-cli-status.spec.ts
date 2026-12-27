@@ -461,7 +461,7 @@ describe('M8-07 status zero-attempt, override-only & sanitization', () => {
     seedCall(db, 'no-attempts-2', projectA, 'escalated', 'brain-unavailable')
 
     const status = readStatus(dir, leaseOptions)
-    expect(status.schemaVersion).toBe(10)
+    expect(status.schemaVersion).toBe(11)
     expect(status.brain).not.toBeNull()
     expect(status.brain!.totalCalls).toBe(2)
     expect(status.brain!.invalidOutputCount).toBe(0)
@@ -472,7 +472,7 @@ describe('M8-07 status zero-attempt, override-only & sanitization', () => {
 
   it('CHK-M8-07-c: Arabic formatStatus strips control characters from callId, projectId and escalationReason', () => {
     const status: Status = {
-      schemaVersion: 10,
+      schemaVersion: 11,
       github: null,
       recordedCommandCount: 0,
       lease: null,

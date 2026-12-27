@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
 
-const SCHEMA_VERSION = 10
+const SCHEMA_VERSION = 11
 const ASCII_WHITESPACE = 'char(32, 9, 10, 13, 12, 11)'
+const HEAD_SHA_CHECK = "typeof(head_sha) = 'text' AND length(head_sha) = 40 AND instr(head_sha, char(0)) = 0 AND head_sha NOT GLOB '*[^0-9a-f]*'"
 const MIGRATIONS: Readonly<Record<number, string | readonly string[]>> = {
   1: 'CREATE TABLE projects (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, created_at TEXT NOT NULL)',
   2: 'CREATE INDEX projects_name_idx ON projects(name)',
@@ -169,6 +170,134 @@ const MIGRATIONS: Readonly<Record<number, string | readonly string[]>> = {
       BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: brain_overrides are permanent'); END`,
     `CREATE TRIGGER brain_overrides_no_delete BEFORE DELETE ON brain_overrides BEGIN SELECT RAISE(ABORT, 'brain_overrides are permanent'); END`,
     `CREATE TRIGGER brain_overrides_immutable BEFORE UPDATE ON brain_overrides BEGIN SELECT RAISE(ABORT, 'brain_overrides are immutable'); END`,
+  ],
+  11: [
+    `CREATE TABLE qa_runs (
+      id TEXT PRIMARY KEY NOT NULL,
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      card_id TEXT NOT NULL,
+      attempt INTEGER NOT NULL CHECK (typeof(attempt) = 'integer' AND attempt >= 1),
+      task_id TEXT REFERENCES tasks(id),
+      head_sha TEXT NOT NULL CHECK (${HEAD_SHA_CHECK}),
+      status TEXT NOT NULL CHECK (status IN ('queued','running','clean','findings','failed')),
+      slice_count INTEGER NOT NULL CHECK (typeof(slice_count) = 'integer' AND slice_count >= 0),
+      findings_count INTEGER NOT NULL CHECK (typeof(findings_count) = 'integer' AND findings_count >= 0),
+      findings_json TEXT NOT NULL DEFAULT '[]',
+      triage_call_id TEXT REFERENCES brain_calls(call_id),
+      repro_paths_json TEXT NOT NULL DEFAULT '[]',
+      error_detail TEXT,
+      started_at TEXT NOT NULL,
+      ended_at TEXT,
+      UNIQUE (project_id, card_id, head_sha, attempt)
+    ) WITHOUT ROWID`,
+    `CREATE UNIQUE INDEX qa_runs_one_active ON qa_runs(project_id, card_id, head_sha)
+      WHERE status IN ('queued','running')`,
+    `CREATE TRIGGER qa_runs_no_delete BEFORE DELETE ON qa_runs BEGIN SELECT RAISE(ABORT, 'qa_runs are permanent'); END`,
+    `CREATE TRIGGER qa_runs_no_replace BEFORE INSERT ON qa_runs
+      WHEN EXISTS (
+        SELECT 1 FROM qa_runs WHERE id = NEW.id
+          OR (project_id = NEW.project_id AND card_id = NEW.card_id AND head_sha = NEW.head_sha
+            AND (attempt = NEW.attempt OR (status IN ('queued','running') AND NEW.status IN ('queued','running'))))
+      )
+      BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: qa_runs are permanent'); END`,
+    `CREATE TRIGGER qa_runs_state_guard BEFORE UPDATE ON qa_runs
+      WHEN OLD.status IN ('clean','findings','failed') OR (OLD.status = 'running' AND NEW.status = 'queued')
+        OR NEW.id IS NOT OLD.id
+        OR NEW.project_id IS NOT OLD.project_id
+        OR NEW.card_id IS NOT OLD.card_id
+        OR NEW.attempt IS NOT OLD.attempt
+        OR NEW.task_id IS NOT OLD.task_id
+        OR NEW.head_sha IS NOT OLD.head_sha
+        OR NEW.started_at IS NOT OLD.started_at
+      BEGIN SELECT RAISE(ABORT, 'invalid qa_runs update'); END`,
+    `CREATE TABLE muse_messages (
+      bus_id TEXT PRIMARY KEY NOT NULL,
+      seq INTEGER NOT NULL UNIQUE CHECK (typeof(seq) = 'integer' AND seq >= 1),
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      sender_id TEXT NOT NULL,
+      card_id TEXT,
+      head_sha TEXT CHECK (head_sha IS NULL OR (${HEAD_SHA_CHECK})),
+      verdict TEXT NOT NULL CHECK (verdict IN ('approved','changes_requested','comment','invalid')),
+      reject_reason TEXT CHECK (reject_reason IS NULL OR reject_reason IN ('unauthorized-sender','missing-tag','malformed-payload','sha-mismatch','unknown-card')),
+      received_at TEXT NOT NULL,
+      CHECK ((verdict IN ('approved','changes_requested') AND card_id IS NOT NULL AND head_sha IS NOT NULL AND reject_reason IS NULL)
+        OR (verdict = 'comment' AND card_id IS NULL AND head_sha IS NULL AND reject_reason IS NULL)
+        OR (verdict = 'invalid' AND reject_reason IS NOT NULL))
+    ) WITHOUT ROWID`,
+    `CREATE INDEX muse_messages_card_sha_seq ON muse_messages(project_id, card_id, head_sha, seq DESC)`,
+    `CREATE TRIGGER muse_messages_no_delete BEFORE DELETE ON muse_messages BEGIN SELECT RAISE(ABORT, 'muse_messages are permanent'); END`,
+    `CREATE TRIGGER muse_messages_no_replace BEFORE INSERT ON muse_messages
+      WHEN EXISTS (SELECT 1 FROM muse_messages WHERE bus_id = NEW.bus_id)
+        OR NEW.seq IS NOT (SELECT COALESCE(MAX(seq), 0) + 1 FROM muse_messages)
+      BEGIN SELECT RAISE(ABORT, 'muse_messages require a new bus_id and the next sequence'); END`,
+    `CREATE TRIGGER muse_messages_immutable BEFORE UPDATE ON muse_messages BEGIN SELECT RAISE(ABORT, 'muse_messages are immutable'); END`,
+    `CREATE TABLE muse_cursor (
+      bus_path TEXT PRIMARY KEY NOT NULL,
+      byte_offset INTEGER NOT NULL CHECK (typeof(byte_offset) = 'integer' AND byte_offset >= 0),
+      file_size INTEGER NOT NULL CHECK (typeof(file_size) = 'integer' AND file_size >= byte_offset),
+      first_line_sha256 TEXT CHECK (first_line_sha256 IS NULL OR (typeof(first_line_sha256) = 'text'
+        AND length(first_line_sha256) = 64 AND instr(first_line_sha256, char(0)) = 0 AND first_line_sha256 NOT GLOB '*[^0-9a-f]*')),
+      last_bus_id TEXT,
+      updated_at TEXT NOT NULL
+    ) WITHOUT ROWID`,
+    `CREATE TRIGGER muse_cursor_no_delete BEFORE DELETE ON muse_cursor BEGIN SELECT RAISE(ABORT, 'muse_cursor entries are permanent'); END`,
+    `CREATE TRIGGER muse_cursor_no_replace BEFORE INSERT ON muse_cursor
+      WHEN EXISTS (SELECT 1 FROM muse_cursor WHERE bus_path = NEW.bus_path)
+      BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: muse_cursor entries are permanent'); END`,
+    `CREATE TRIGGER muse_cursor_monotonic_guard BEFORE UPDATE ON muse_cursor
+      WHEN NEW.bus_path IS NOT OLD.bus_path
+        OR (NEW.byte_offset < OLD.byte_offset AND NOT (NEW.byte_offset = 0
+          AND (NEW.file_size < OLD.byte_offset OR NEW.first_line_sha256 IS NOT OLD.first_line_sha256)))
+      BEGIN SELECT RAISE(ABORT, 'invalid muse_cursor reset'); END`,
+    `CREATE TABLE review_debts (
+      id TEXT PRIMARY KEY NOT NULL,
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      card_id TEXT NOT NULL,
+      attempt INTEGER NOT NULL CHECK (typeof(attempt) = 'integer' AND attempt >= 1),
+      head_sha TEXT NOT NULL CHECK (${HEAD_SHA_CHECK}),
+      risk TEXT NOT NULL CHECK (risk IN ('low','medium')),
+      reason TEXT NOT NULL CHECK (reason IN ('muse-timeout','muse-unavailable')),
+      status TEXT NOT NULL CHECK (status IN ('open','resolved')),
+      resolved_by_bus_id TEXT REFERENCES muse_messages(bus_id),
+      opened_at TEXT NOT NULL,
+      resolved_at TEXT,
+      CHECK ((status = 'open' AND resolved_by_bus_id IS NULL AND resolved_at IS NULL)
+        OR (status = 'resolved' AND resolved_by_bus_id IS NOT NULL AND resolved_at IS NOT NULL)),
+      UNIQUE (project_id, card_id, head_sha, attempt)
+    ) WITHOUT ROWID`,
+    `CREATE UNIQUE INDEX review_debts_one_open ON review_debts(project_id, card_id, head_sha) WHERE status = 'open'`,
+    `CREATE TRIGGER review_debts_no_delete BEFORE DELETE ON review_debts BEGIN SELECT RAISE(ABORT, 'review_debts are permanent'); END`,
+    `CREATE TRIGGER review_debts_no_replace BEFORE INSERT ON review_debts
+      WHEN EXISTS (
+        SELECT 1 FROM review_debts WHERE id = NEW.id
+          OR (project_id = NEW.project_id AND card_id = NEW.card_id AND head_sha = NEW.head_sha
+            AND (attempt = NEW.attempt OR (status = 'open' AND NEW.status = 'open')))
+      )
+      BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: review_debts are permanent'); END`,
+    `CREATE TRIGGER review_debts_transition_guard BEFORE UPDATE ON review_debts
+      WHEN OLD.status = 'resolved'
+        OR NEW.id IS NOT OLD.id
+        OR NEW.project_id IS NOT OLD.project_id
+        OR NEW.card_id IS NOT OLD.card_id
+        OR NEW.attempt IS NOT OLD.attempt
+        OR NEW.head_sha IS NOT OLD.head_sha
+        OR NEW.risk IS NOT OLD.risk
+        OR NEW.reason IS NOT OLD.reason
+        OR NEW.opened_at IS NOT OLD.opened_at
+      BEGIN SELECT RAISE(ABORT, 'invalid review_debts update'); END`,
+    `CREATE TABLE attempt_targets (
+      attempt_id TEXT PRIMARY KEY NOT NULL REFERENCES attempts(id),
+      account_id TEXT NOT NULL,
+      model_family TEXT NOT NULL CHECK (model_family IN ('codex','gemini','claude','opencode')),
+      model TEXT NOT NULL,
+      cli_version TEXT NOT NULL,
+      selected_at TEXT NOT NULL
+    ) WITHOUT ROWID`,
+    `CREATE TRIGGER attempt_targets_no_delete BEFORE DELETE ON attempt_targets BEGIN SELECT RAISE(ABORT, 'attempt_targets are permanent'); END`,
+    `CREATE TRIGGER attempt_targets_no_replace BEFORE INSERT ON attempt_targets
+      WHEN EXISTS (SELECT 1 FROM attempt_targets WHERE attempt_id = NEW.attempt_id)
+      BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: attempt_targets are permanent'); END`,
+    `CREATE TRIGGER attempt_targets_immutable BEFORE UPDATE ON attempt_targets BEGIN SELECT RAISE(ABORT, 'attempt_targets are immutable'); END`,
   ],
 }
 
