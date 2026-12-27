@@ -113,6 +113,9 @@ jobs:
             pnpm exec stryker run
           fi
 
+      - name: Per-file mutation threshold (>= 80%)
+        run: node scripts/run-mutation-parallel.mjs --report reports/mutation/mutation.json
+
       - name: Upload mutation report
         if: always()
         uses: actions/upload-artifact@v4
