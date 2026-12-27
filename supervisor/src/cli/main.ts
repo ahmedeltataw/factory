@@ -8,7 +8,7 @@ import { readStatus, formatStatus, type Status } from '../app/status.ts'
 import { DEFAULT_STALE_AFTER_MS } from '../app/supervisor-lease.ts'
 import { parseScope } from '../core/scope.ts'
 import { PHASES, parseDeps, type PhaseName } from '../core/graph.ts'
-import { sanitizeLine } from '../sources/github/event.ts'
+import { sanitizeCliDetail, writeCliJson, writeCliStderr, writeCliStdout } from './output.ts'
 
 interface ParsedArgs {
   readonly stateDir: string
@@ -22,7 +22,7 @@ interface ParsedArgs {
 class ArgumentError extends Error {}
 
 function usage(message: string): never {
-  throw new ArgumentError(`خطأ في الوسائط: ${message}\nالاستخدام: factory status --state-dir <مسار الحالة> [--json] [--stale-after-ms <عدد صحيح موجب>] [--watch [--interval-ms <200..60000>] [--count <عدد صحيح موجب>]]`)
+  throw new ArgumentError(message)
 }
 
 function parseArgs(argv: readonly string[]): ParsedArgs {
@@ -103,10 +103,10 @@ async function run(argv: readonly string[]): Promise<number> {
     parsed = parseArgs(argv)
   } catch (error) {
     if (error instanceof ArgumentError) {
-      process.stderr.write(`${error.message}\n`)
+      writeCliStderr(`خطأ في الوسائط: ${sanitizeCliDetail(error)}\nالاستخدام: factory status --state-dir <مسار الحالة> [--json] [--stale-after-ms <عدد صحيح موجب>] [--watch [--interval-ms <200..60000>] [--count <عدد صحيح موجب>]]`)
       return 2
     }
-    process.stderr.write('خطأ في تحليل الوسائط\n')
+    writeCliStderr('خطأ في تحليل الوسائط')
     return 2
   }
 
@@ -115,17 +115,19 @@ async function run(argv: readonly string[]): Promise<number> {
     try {
       status = readStatus(parsed.stateDir, { nowMs: Date.now(), staleAfterMs: parsed.staleAfterMs })
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      const label = message.includes('unsupported schema version')
+      const rawMessage = error instanceof Error ? error.message : String(error)
+      const label = rawMessage.includes('unsupported schema version')
         ? 'إصدار مخطط قاعدة البيانات غير مدعوم'
-        : /unable to open database|cannot open|no such file/i.test(message)
+        : /unable to open database|cannot open|no such file/i.test(rawMessage)
           ? 'قاعدة البيانات مفقودة أو تعذر فتحها'
           : 'بيانات قاعدة البيانات غير صالحة أو تعذرت قراءتها'
-      process.stderr.write(`${label}\nالتفاصيل: ${message}\n`)
+      const message = sanitizeCliDetail(error)
+      writeCliStderr(`${label}\nالتفاصيل: ${message}`)
       return 1
     }
 
-    process.stdout.write(`${parsed.json ? JSON.stringify(status) : formatStatus(status)}\n`)
+    if (parsed.json) writeCliJson(status)
+    else writeCliStdout(formatStatus(status))
     return 0
   }
 
@@ -173,7 +175,7 @@ async function run(argv: readonly string[]): Promise<number> {
 async function runGitHub(argv: readonly string[]): Promise<number> {
   const action = argv[1]
   if (action !== 'approve' && action !== 'reject') {
-    process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>\n')
+    writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>')
     return 2
   }
   const allowed = action === 'approve'
@@ -190,25 +192,25 @@ async function runGitHub(argv: readonly string[]): Promise<number> {
       value.startsWith('-') ||
       !value.isWellFormed()
     ) {
-      process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>\n')
+      writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>')
       return 2
     }
     if (key === '--event' && !/^[0-9]{1,20}$/.test(value)) {
-      process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>\n')
+      writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>')
       return 2
     }
     if (key === '--state-dir' && !value.trim()) {
-      process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>\n')
+      writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>')
       return 2
     }
     if (key === '--command-id' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
-      process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>\n')
+      writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>')
       return 2
     }
     values[key] = value
   }
   if (values['--state-dir'] === undefined || values['--event'] === undefined) {
-    process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>\n')
+    writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory github <approve|reject> --state-dir <path> --event <id>')
     return 2
   }
   try {
@@ -233,20 +235,20 @@ async function runGitHub(argv: readonly string[]): Promise<number> {
         payloadJson: JSON.stringify(payload),
         createdAt: existing?.created_at ?? new Date().toISOString(),
       })
-      process.stdout.write(`${result} ${id}\n\u062a\u0645 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0623\u0645\u0631\n`)
+      writeCliStdout(`${result} ${id}\n\u062a\u0645 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0623\u0645\u0631`)
       return 0
     } finally {
       db.close()
     }
   } catch (error) {
-    process.stderr.write(`\u062a\u0639\u0630\u0631 \u062a\u0646\u0641\u064a\u0630 \u0627\u0644\u0623\u0645\u0631: ${error instanceof Error ? error.message : String(error)}\n`)
+    writeCliStderr(`\u062a\u0639\u0630\u0631 \u062a\u0646\u0641\u064a\u0630 \u0627\u0644\u0623\u0645\u0631: ${sanitizeCliDetail(error)}`)
     return 1
   }
 }
 
 async function runLimitsQuotaBudget(argv: readonly string[]): Promise<number> {
   const [group, action] = argv
-  const usage = (): number => { process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory limits|quota|budget\n'); return 2 }
+  const usage = (): number => { writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory limits|quota|budget'); return 2 }
   if (!['limits', 'quota', 'budget'].includes(group ?? '') || !['set', 'clear'].includes(action ?? '') || (group === 'limits' && action !== 'set')) return usage()
   const allowed = group === 'limits' ? ['--state-dir', '--command-id', '--max-parallel', '--clear-parallel']
     : group === 'quota' ? ['--state-dir', '--command-id', '--provider', ...(action === 'set' ? ['--window-ms', '--max-units'] : [])]
@@ -292,24 +294,19 @@ async function runLimitsQuotaBudget(argv: readonly string[]): Promise<number> {
       const existing = db.prepare('SELECT created_at FROM commands WHERE id = ?').get(id) as { created_at: string } | undefined
       const { appendCommand } = await import('../app/commands.ts')
       const result = appendCommand(db, { id, projectId: project.project_id, kind, payloadJson: JSON.stringify(payload), createdAt: existing?.created_at ?? new Date().toISOString() })
-      process.stdout.write(`${result} ${id}\n\u062a\u0645 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0623\u0645\u0631\n`)
+      writeCliStdout(`${result} ${id}\n\u062a\u0645 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0623\u0645\u0631`)
       return 0
     } finally { db.close() }
   } catch (error) {
-    process.stderr.write(`\u062a\u0639\u0630\u0631 \u062a\u0646\u0641\u064a\u0630 \u0627\u0644\u0623\u0645\u0631: ${error instanceof Error ? error.message : String(error)}\n`)
+    writeCliStderr(`\u062a\u0639\u0630\u0631 \u062a\u0646\u0641\u064a\u0630 \u0627\u0644\u0623\u0645\u0631: ${sanitizeCliDetail(error)}`)
     return 1
   }
 }
 
 async function runBrain(argv: readonly string[]): Promise<number> {
   const action = argv[1]
-  // Diagnostics echo file content and model output: keep terminal controls out of them.
-  const detail = (error: unknown): string => sanitizeLine(error instanceof Error ? error.message : String(error))
-  // JSON.stringify leaves DEL, C1 and bidi controls literal; escaping them keeps the parsed value identical.
-  const toJson = (value: unknown): string => JSON.stringify(value).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,
-    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`)
   const brainUsage = (): number => {
-    process.stderr.write('خطأ في الوسائط: factory brain <validate|prompt|override>\n')
+    writeCliStderr('خطأ في الوسائط: factory brain <validate|prompt|override>')
     return 2
   }
   if (action !== 'validate' && action !== 'prompt' && action !== 'override') return brainUsage()
@@ -347,34 +344,34 @@ async function runBrain(argv: readonly string[]): Promise<number> {
       return brainUsage()
     }
     const reject = (message: string, errors: readonly string[]): number => {
-      process.stderr.write(`${message}\n`)
-      if (json) process.stdout.write(`${toJson({ allowed: false, vetoes: [], errors })}\n`)
+      writeCliStderr(message)
+      if (json) writeCliJson({ allowed: false, vetoes: [], errors })
       return 1
     }
     let raw: string
     try {
       raw = readFileSync(filePath, 'utf8')
     } catch (error) {
-      return reject(`تعذرت قراءة الملف: ${detail(error)}`, ['unreadable-file'])
+      return reject(`تعذرت قراءة الملف: ${sanitizeCliDetail(error)}`, ['unreadable-file'])
     }
     let parsed: unknown
     try {
       parsed = JSON.parse(raw)
     } catch (error) {
-      return reject(`تنسيق JSON غير صالح: ${detail(error)}`, ['malformed-json'])
+      return reject(`تنسيق JSON غير صالح: ${sanitizeCliDetail(error)}`, ['malformed-json'])
     }
     const typedCall = callType as import('../brain/schemas.ts').BrainCallType
     const validation = validateBrainOutput(typedCall, parsed)
     if (!validation.ok) {
-      return reject(`فشل التحقق من مخطط المخرجات: ${validation.errors.map(sanitizeLine).join('; ')}`, validation.errors)
+      return reject(`فشل التحقق من مخطط المخرجات: ${validation.errors.map(sanitizeCliDetail).join('; ')}`, validation.errors)
     }
     const veto = evaluatePolicyVetoes(typedCall, validation.data)
     if (json) {
-      process.stdout.write(`${toJson({ allowed: veto.allowed, vetoes: veto.vetoes })}\n`)
+      writeCliJson({ allowed: veto.allowed, vetoes: veto.vetoes })
     } else if (veto.allowed) {
-      process.stdout.write('صالح: تم اجتياز التحقق من المخطط والسياسة\n')
+      writeCliStdout('صالح: تم اجتياز التحقق من المخطط والسياسة')
     } else {
-      process.stdout.write(`مرفوض بالسياسة: ${veto.vetoes.join(', ')}\n`)
+      writeCliStdout(`مرفوض بالسياسة: ${veto.vetoes.map(sanitizeCliDetail).join(', ')}`)
     }
     return veto.allowed ? 0 : 1
   }
@@ -398,7 +395,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
       const role = cardRole as import('../brain/cards.ts').CoreCardRole
       coreCard = loadCoreCard(role)
     } catch (error) {
-      process.stderr.write(`تعذر تحميل بطاقة الدور: ${detail(error)}\n`)
+      writeCliStderr(`تعذر تحميل بطاقة الدور: ${sanitizeCliDetail(error)}`)
       return 1
     }
 
@@ -412,12 +409,12 @@ async function runBrain(argv: readonly string[]): Promise<number> {
       try {
         raw = readFileSync(filePath, 'utf8')
       } catch (error) {
-        process.stderr.write(`تعذرت قراءة بطاقة الطبقة: ${detail(error)}\n`)
+        writeCliStderr(`تعذرت قراءة بطاقة الطبقة: ${sanitizeCliDetail(error)}`)
         return { ok: false }
       }
       const validated = validateCard(raw, layer)
       if (!validated.ok) {
-        process.stderr.write(`بطاقة الطبقة غير صالحة: ${validated.errors.map(sanitizeLine).join('; ')}\n`)
+        writeCliStderr(`بطاقة الطبقة غير صالحة: ${validated.errors.map(sanitizeCliDetail).join('; ')}`)
         return { ok: false }
       }
       return { ok: true, card: validated.card }
@@ -435,30 +432,30 @@ async function runBrain(argv: readonly string[]): Promise<number> {
       try {
         raw = readFileSync(values['--bundle']!, 'utf8')
       } catch (error) {
-        process.stderr.write(`تعذرت قراءة ملف الحزمة: ${detail(error)}\n`)
+        writeCliStderr(`تعذرت قراءة ملف الحزمة: ${sanitizeCliDetail(error)}`)
         return 1
       }
       let parsed: unknown
       try {
         parsed = JSON.parse(raw)
       } catch (error) {
-        process.stderr.write(`تنسيق JSON غير صالح في ملف الحزمة: ${detail(error)}\n`)
+        writeCliStderr(`تنسيق JSON غير صالح في ملف الحزمة: ${sanitizeCliDetail(error)}`)
         return 1
       }
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)
         || !Object.hasOwn(parsed, 'taskBundle') || !Object.hasOwn(parsed, 'untrustedEvidence')) {
-        process.stderr.write('بنية ملف الحزمة غير صالحة\n')
+        writeCliStderr('بنية ملف الحزمة غير صالحة')
         return 1
       }
       const bundleObj = parsed as Record<string, unknown>
       taskBundle = bundleObj.taskBundle
       if (!Array.isArray(bundleObj.untrustedEvidence)) {
-        process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
+        writeCliStderr('بيانات الأدلة غير الموثوقة غير صالحة')
         return 1
       }
       for (const item of bundleObj.untrustedEvidence) {
         if (item === null || typeof item !== 'object' || Array.isArray(item)) {
-          process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
+          writeCliStderr('بيانات الأدلة غير الموثوقة غير صالحة')
           return 1
         }
         const rec = item as Record<string, unknown>
@@ -468,7 +465,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
           (rec.trust !== 'untrusted' && rec.trust !== 'verified') ||
           typeof rec.content !== 'string'
         ) {
-          process.stderr.write('بيانات الأدلة غير الموثوقة غير صالحة\n')
+          writeCliStderr('بيانات الأدلة غير الموثوقة غير صالحة')
           return 1
         }
         untrustedEvidence.push({ id: rec.id, source: rec.source, trust: rec.trust, content: rec.content })
@@ -486,13 +483,13 @@ async function runBrain(argv: readonly string[]): Promise<number> {
         untrustedEvidence,
       })
     } catch (error) {
-      process.stderr.write(`تعذر بناء الطلب: ${detail(error)}\n`)
+      writeCliStderr(`تعذر بناء الطلب: ${sanitizeCliDetail(error)}`)
       return 1
     }
     if (json) {
-      process.stdout.write(`${toJson(built)}\n`)
+      writeCliJson(built)
     } else {
-      process.stdout.write(
+      writeCliStdout(
         [
           `النوع: ${callType}`,
           `البطاقة: ${coreCard.metadata.role} (${coreCard.metadata.card_version})`,
@@ -501,7 +498,7 @@ async function runBrain(argv: readonly string[]): Promise<number> {
           built.systemPrefix,
           '---',
           built.userBundle,
-        ].join('\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '\ufffd') + '\n',
+        ].join('\n'),
       )
     }
     return 0
@@ -550,16 +547,16 @@ async function runBrain(argv: readonly string[]): Promise<number> {
         createdAt: existing?.created_at ?? new Date().toISOString(),
       })
       if (json) {
-        process.stdout.write(`${toJson({ result, commandId: id, kind: 'brain.override', payload })}\n`)
+        writeCliJson({ result, commandId: id, kind: 'brain.override', payload })
       } else {
-        process.stdout.write(`${result} ${id}\nتم تسجيل الأمر\n`)
+        writeCliStdout(`${result} ${id}\nتم تسجيل الأمر`)
       }
       return 0
     } finally {
       db.close()
     }
   } catch (error) {
-    process.stderr.write(`تعذر تنفيذ الأمر: ${detail(error)}\n`)
+    writeCliStderr(`تعذر تنفيذ الأمر: ${sanitizeCliDetail(error)}`)
     return 1
   }
 }
@@ -581,7 +578,7 @@ async function runTaskOrInit(argv: readonly string[]): Promise<number> {
     const key = argv[i]!
     const value = argv[++i]
     if (!allowed.includes(key) || (key !== '--scope' && key !== '--after' && values[key] !== undefined) || value === undefined || (key !== '--scope' && value.startsWith('-')) || !value.trim() || !value.isWellFormed()) {
-      process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory --state-dir <path>\n')
+      writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory --state-dir <path>')
       return 2
     }
     if (key === '--scope') scopes.push(value)
@@ -590,7 +587,7 @@ async function runTaskOrInit(argv: readonly string[]): Promise<number> {
   }
   const required = isInit ? ['--state-dir', '--repo'] : ['--state-dir', isPhase ? '--phase' : action === 'create' ? '--title' : '--task']
   if (required.some((key) => values[key] === undefined) || (values['--command-id'] !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(values['--command-id']))) {
-    process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory --state-dir <path>\n')
+    writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory --state-dir <path>')
     return 2
   }
   const deps = parseDeps(after)
@@ -605,14 +602,14 @@ async function runTaskOrInit(argv: readonly string[]): Promise<number> {
   const maxAttempts = integerOption('--max-attempts', 3, 1, 10)
   const timeoutMs = integerOption('--timeout-ms', null, 1000, 86400000)
   if (!scope.ok || !deps.ok || (phase !== undefined && !PHASES.includes(phase as PhaseName)) || maxAttempts === undefined || timeoutMs === undefined) {
-    process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory --state-dir <path>\n')
+    writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u0648\u0633\u0627\u0626\u0637: factory --state-dir <path>')
     return 2
   }
   try {
     if (isInit) {
       const { init } = await import('../app/init.ts')
       init(values['--state-dir']!, values['--repo']!)
-      process.stdout.write('\u062a\u0645 \u0627\u0644\u062a\u0647\u064a\u0626\u0629\n')
+      writeCliStdout('\u062a\u0645 \u0627\u0644\u062a\u0647\u064a\u0626\u0629')
     } else {
       const path = join(values['--state-dir']!, 'state.sqlite')
       if (!existsSync(path)) throw new Error('missing database')
@@ -625,12 +622,12 @@ async function runTaskOrInit(argv: readonly string[]): Promise<number> {
         const existing = db.prepare('SELECT created_at FROM commands WHERE id = ?').get(id) as { created_at: string } | undefined
         const { appendCommand } = await import('../app/commands.ts')
         const result = appendCommand(db, { id, projectId: project.project_id, kind: isPhase ? 'phase.advance' : `task.${action}`, payloadJson: JSON.stringify(isPhase ? { phase } : action === 'create' ? { title: values['--title'], scope: scope.scope, maxAttempts, timeoutMs, phase: phase ?? null, deps: deps.deps, ...(values['--provider'] !== undefined ? { provider: values['--provider'] } : {}) } : { taskId: values['--task'] }), createdAt: existing?.created_at ?? new Date().toISOString() })
-        process.stdout.write(`${result} ${id}\n\u062a\u0645 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0623\u0645\u0631\n`)
+        writeCliStdout(`${result} ${id}\n\u062a\u0645 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u0623\u0645\u0631`)
       } finally { db.close() }
     }
     return 0
   } catch (error) {
-    process.stderr.write(`\u062a\u0639\u0630\u0631 \u062a\u0646\u0641\u064a\u0630 \u0627\u0644\u0623\u0645\u0631: ${error instanceof Error ? error.message : String(error)}\n`)
+    writeCliStderr(`\u062a\u0639\u0630\u0631 \u062a\u0646\u0641\u064a\u0630 \u0627\u0644\u0623\u0645\u0631: ${sanitizeCliDetail(error)}`)
     return 1
   }
 }
@@ -672,18 +669,18 @@ async function runStart(argv: readonly string[]): Promise<number> {
     let github: import('../app/supervisor-loop.ts').LoopDeps['github']
     if (existsSync(policyPath)) {
       const token = process.env.FACTORY_GITHUB_TOKEN
-      if (!token) { process.stderr.write('\u0645\u062a\u063a\u064a\u0631 FACTORY_GITHUB_TOKEN \u0645\u0637\u0644\u0648\u0628\n'); return 1 }
+      if (!token) { writeCliStderr('\u0645\u062a\u063a\u064a\u0631 FACTORY_GITHUB_TOKEN \u0645\u0637\u0644\u0648\u0628'); return 1 }
       let policyInput: unknown
       try { policyInput = JSON.parse(readFileSync(policyPath, 'utf8')) } catch {
-        process.stderr.write('\u062a\u0639\u0630\u0631\u062a \u0642\u0631\u0627\u0621\u0629 \u0633\u064a\u0627\u0633\u0629 GitHub\n'); return 1
+        writeCliStderr('\u062a\u0639\u0630\u0631\u062a \u0642\u0631\u0627\u0621\u0629 \u0633\u064a\u0627\u0633\u0629 GitHub'); return 1
       }
       const { parsePolicy } = await import('../sources/github/gate.ts')
       const parsed = parsePolicy(policyInput)
-      if (!parsed.ok) { process.stderr.write(`\u0633\u064a\u0627\u0633\u0629 GitHub \u063a\u064a\u0631 \u0635\u0627\u0644\u062d\u0629: ${parsed.reason}\n`); return 1 }
+      if (!parsed.ok) { writeCliStderr(`\u0633\u064a\u0627\u0633\u0629 GitHub \u063a\u064a\u0631 \u0635\u0627\u0644\u062d\u0629: ${sanitizeCliDetail(parsed.reason)}`); return 1 }
       try {
         const { createGitHubClient } = await import('../sources/github/client.ts')
         github = { port: createGitHubClient({ token, apiUrl: process.env.FACTORY_GITHUB_API_URL }), policyPath }
-      } catch { process.stderr.write('\u0639\u0646\u0648\u0627\u0646 GitHub \u063a\u064a\u0631 \u0635\u0627\u0644\u062d\n'); return 1 }
+      } catch { writeCliStderr('\u0639\u0646\u0648\u0627\u0646 GitHub \u063a\u064a\u0631 \u0635\u0627\u0644\u062d'); return 1 }
     }
     const { openStore } = await import('../app/store.ts')
     const { acquireSupervisor } = await import('../app/supervisor-lease.ts')
@@ -702,19 +699,19 @@ async function runStart(argv: readonly string[]): Promise<number> {
             if (idle && result.idle) break
           } catch (error) {
             if (typeof error !== 'object' || error === null || !('errcode' in error) || (error.errcode !== 5 && error.errcode !== 6)) throw error
-            process.stderr.write('\u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a \u0645\u0634\u063a\u0648\u0644\u0629\u061b \u0633\u062a\u062a\u0645 \u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629\n')
+            writeCliStderr('\u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a \u0645\u0634\u063a\u0648\u0644\u0629\u061b \u0633\u062a\u062a\u0645 \u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629')
           }
           await new Promise((resolve) => setTimeout(resolve, heartbeatMs))
         }
       } finally { handle.release(Date.now()) }
     } finally { db.close() }
-    process.stdout.write('\u0627\u0643\u062a\u0645\u0644 \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0645\u0634\u0631\u0641\n')
+    writeCliStdout('\u0627\u0643\u062a\u0645\u0644 \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0645\u0634\u0631\u0641')
     return 0
   } catch (error) {
-    process.stderr.write(`\u062a\u0639\u0630\u0631 \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0645\u0634\u0631\u0641: ${error instanceof Error ? error.message : String(error)}\n`)
+    writeCliStderr(`\u062a\u0639\u0630\u0631 \u062a\u0634\u063a\u064a\u0644 \u0627\u0644\u0645\u0634\u0631\u0641: ${sanitizeCliDetail(error)}`)
     return 1
   }
 }
-function startUsage(): number { process.stderr.write('\u062e\u0637\u0623 \u0641\u064a \u0648\u0633\u0627\u0626\u0637 \u0627\u0644\u062a\u0634\u063a\u064a\u0644\n'); return 2 }
+function startUsage(): number { writeCliStderr('\u062e\u0637\u0623 \u0641\u064a \u0648\u0633\u0627\u0626\u0637 \u0627\u0644\u062a\u0634\u063a\u064a\u0644'); return 2 }
 
 process.exitCode = process.argv[2] === 'start' ? await runStart(process.argv.slice(2)) : await runTaskOrInit(process.argv.slice(2))

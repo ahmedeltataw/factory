@@ -64,6 +64,6 @@ export function normalizeEvent(raw: unknown): { ok: true; event: GhEvent } | { o
 }
 
 export function sanitizeLine(input: string): string {
-  const cleaned = input.toWellFormed().replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200b-\u200d\ufeff]/g, '').replace(/\s+/gu, ' ').trim()
+  const cleaned = input.toWellFormed().replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/gu, ' ').trim()
   return Array.from(cleaned).slice(0, 200).join('').trim()
 }
