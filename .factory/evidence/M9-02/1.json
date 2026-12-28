@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "card": "M9-02",
+  "attempt": 1,
+  "role": "reviewer",
+  "provider": "lead",
+  "head_sha": "02383b211933bc4fd1a1a99704e579c8e5562812",
+  "checks": [
+    {
+      "id": "CHK-M9-02-a",
+      "command": "vitest tests/protected/m9-schema.spec.ts tests/m9-02-schema.spec.ts; pnpm test (m2..m8 protected specs on v11)",
+      "result": "pass",
+      "output": "Built by gpt-6.3-astra (xhigh) at 02383b211933bc4fd1a1a99704e579c8e5562812; fresh DB and v10->v11 upgrade create all 5 WITHOUT ROWID tables, roll back on failure, refuse v12 unmodified; m2..m8 protected specs pass via status-shape.ts."
+    },
+    {
+      "id": "CHK-M9-02-b",
+      "command": "vitest tests/protected/m9-schema.spec.ts tests/m9-02-schema.spec.ts",
+      "result": "pass",
+      "output": "Enforces 40-hex lowercase head_sha, attempt >= 1 with qa_runs_one_active and review_debts_one_open partial unique indexes, monotonic muse_messages.seq, review_debts risk IN (low,medium), attempt_targets.model_family, and muse_cursor monotonic_guard."
+    },
+    {
+      "id": "CHK-M9-02-c",
+      "command": "vitest tests/protected/m9-schema.spec.ts tests/m9-02-schema.spec.ts; Instinct QA re-audit clean on review_debts_transition_guard",
+      "result": "pass",
+      "output": "DELETE and INSERT OR REPLACE rejected on all 5 v11 tables; Instinct QA BUG-01 fixed so resolved review_debts rows are fully immutable (OLD.status = 'resolved'); 4/4 protected + 6/6 regression passing; Gemini 4 cross-family review approved."
+    }
+  ],
+  "ended_at": "2026-12-28T07:05:00.000Z"
+}

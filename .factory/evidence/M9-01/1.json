@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "card": "M9-01",
+  "attempt": 1,
+  "role": "reviewer",
+  "provider": "lead",
+  "head_sha": "cb29146ab3387a34aefe529efd1e32ce4a587457",
+  "checks": [
+    {
+      "id": "CHK-M9-01-a",
+      "command": "vitest tests/protected/m9-carryforward.spec.ts tests/m9-01-carryforward.spec.ts; pnpm check; pnpm test (132/132 files, 2547/2547); Instinct QA clean",
+      "result": "pass",
+      "output": "Built by gpt-6.3-astra (xhigh) at cb29146ab3387a34aefe529efd1e32ce4a587457; protected m9-carryforward.spec.ts 45/45 + m9-01-carryforward.spec.ts 10/10 pass; Instinct QA 0 findings; Gemini 4 cross-family review approved."
+    },
+    {
+      "id": "CHK-M9-01-b",
+      "command": "vitest tests/protected/m9-carryforward.spec.ts tests/m9-01-evidence.spec.ts tests/m4-06-enforcement.spec.ts tests/m3-05-inprocess.spec.ts; Instinct QA clean",
+      "result": "pass",
+      "output": "outbox.ts findScopeViolation checks dirty and committed baseSha..HEAD changes and rejects default-forbidden paths with scope-violation; 45/45 protected + 8/8 m9-01-evidence + 4/4 m4-06-enforcement + m3-05-inprocess pass; Instinct QA 0 findings."
+    },
+    {
+      "id": "CHK-M9-01-c",
+      "command": "vitest tests/protected/m9-carryforward.spec.ts tests/m9-01-carryforward.spec.ts",
+      "result": "pass",
+      "output": "factory brain validate --context enforces strict PolicyVetoContextSchema with frozen unreadable-context / malformed-context-json / invalid-context errors and context-dependent vetoes; all CLI writes routed through cli/output.ts."
+    },
+    {
+      "id": "CHK-M9-01-d",
+      "command": "vitest tests/protected/m9-carryforward.spec.ts tests/m8-04-cards-prefix.spec.ts tests/m8-05-runner.spec.ts",
+      "result": "pass",
+      "output": "runner.ts sorts deduplicated crash-resume veto union; CardMetadataSchema and card.schema.json reject blank/punctuation-only capabilities; m8-04 (37/37) and m8-05 (135/135) reconciled and passing."
+    }
+  ],
+  "ended_at": "2026-12-28T07:05:00.000Z"
+}

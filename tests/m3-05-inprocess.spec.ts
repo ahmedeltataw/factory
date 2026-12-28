@@ -6,11 +6,12 @@ import { openStore } from '../supervisor/src/app/store.ts'
 import { acquireSupervisor } from '../supervisor/src/app/supervisor-lease.ts'
 import { createEffectHandlers, enqueue, runDue } from '../supervisor/src/app/outbox.ts'
 
-const mocks = vi.hoisted(() => ({ evidence: vi.fn(), fault: vi.fn() }))
+const mocks = vi.hoisted(() => ({ evidence: vi.fn(), fault: vi.fn(), execFileSync: vi.fn(() => '') }))
+vi.mock('node:child_process', () => ({ execFileSync: mocks.execFileSync }))
 vi.mock('../supervisor/src/app/evidence.ts', () => ({ recordEvidence: mocks.evidence }))
 vi.mock('../supervisor/src/app/faults.ts', () => ({ triggerFault: mocks.fault }))
 const cleanups: Array<() => void> = []
-afterEach(() => { vi.resetAllMocks(); for (const cleanup of cleanups.splice(0)) cleanup() })
+afterEach(() => { vi.resetAllMocks(); mocks.execFileSync.mockReturnValue(''); for (const cleanup of cleanups.splice(0)) cleanup() })
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'm305-inprocess-'))
   const db = openStore(join(dir, 'state.sqlite'))
@@ -70,7 +71,7 @@ describe('in-process outbox effect coverage', () => {
       return 'head'
     })
     const handlers = createEffectHandlers({ db })
-    enqueue(db, handle, { idempotencyKey: 'e', kind: 'evidence.commit', payloadJson: '{"attemptId":"a","exitCode":0}', nowMs: 1 })
+    enqueue(db, handle, { idempotencyKey: 'e', kind: 'evidence.commit', payloadJson: '{"attemptId":"a","baseSha":"base","exitCode":0}', nowMs: 1 })
     expect((await runDue(db, handle, handlers, 2)).done).toBe(1)
     expect(db.prepare('SELECT head_sha FROM evidence WHERE attempt_id = ?').get('a')).toMatchObject({ head_sha: 'head' })
     enqueue(db, handle, { idempotencyKey: 'e2', kind: 'evidence.commit', payloadJson: '{"attemptId":"a"}', nowMs: 1 })
@@ -96,7 +97,7 @@ it('rejects an evidence insert after the lease is displaced', async () => {
     db.prepare('UPDATE supervisor_lease SET generation = generation + 1').run()
     proxy.prepare('INSERT INTO evidence (attempt_id, base_sha, head_sha, files_json, stdout_sha256, stderr_sha256, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(attemptId, 'base', 'head', '[]', 'out', 'err', 'now')
   })
-  enqueue(db, handle, { idempotencyKey: 'e', kind: 'evidence.commit', payloadJson: '{"attemptId":"a"}', nowMs: 1 })
+  enqueue(db, handle, { idempotencyKey: 'e', kind: 'evidence.commit', payloadJson: '{"attemptId":"a","baseSha":"base"}', nowMs: 1 })
   await expect(runDue(db, handle, createEffectHandlers({ db }), 2)).rejects.toThrow(/lease/i)
   expect(db.prepare('SELECT * FROM evidence WHERE attempt_id = ?').get('a')).toBeUndefined()
 })
